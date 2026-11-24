@@ -1,0 +1,12 @@
+[Unit]
+Description=Private socket for NAS Office previews
+[Socket]
+ListenStream=/run/nas-office-preview.sock
+SocketUser=naswebsvc
+SocketGroup=naswebsvc
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+[Install]
+WantedBy=sockets.target
+

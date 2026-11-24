@@ -1,0 +1,10 @@
+[Unit]
+Description=Local NAS backup control socket
+[Socket]
+ListenStream=/run/nas-backup-control.sock
+SocketUser=root
+SocketGroup=naswebsvc
+SocketMode=0660
+Accept=yes
+[Install]
+WantedBy=sockets.target

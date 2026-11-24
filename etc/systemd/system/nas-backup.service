@@ -1,0 +1,10 @@
+[Unit]
+Description=NAS 备份 /nas -> /mnt/backup
+RequiresMountsFor=/nas /mnt/backup
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nas-backup.sh
+Nice=10
+IOSchedulingClass=idle

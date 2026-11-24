@@ -1,0 +1,22 @@
+[Unit]
+Description=Collect NAS operation records
+After=systemd-journald.service
+[Service]
+Type=simple
+User=root
+Group=naswebsvc
+ExecStart=/usr/bin/python3 -B /usr/local/lib/lan-nas/audit_collector.py
+Restart=on-failure
+RestartSec=3
+StateDirectory=nas-audit
+StateDirectoryMode=0750
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+[Install]
+WantedBy=multi-user.target
+

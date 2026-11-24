@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>局域网文件站</title><link rel="stylesheet" href="/ui/preview-page/task-files.css"></head>
+<body><header><div class="brand"><i aria-hidden="true" class="brand-symbol"></i><strong>局域网文件站</strong></div><span id="identity"></span><button id="logout" hidden>退出</button></header>
+<main><section id="login"><div class="login-symbol" aria-hidden="true">▦</div><h1>登录文件站</h1><form id="loginForm"><label>账号<input id="username" autocomplete="username" required autofocus></label><label>密码<input id="password" type="password" autocomplete="current-password" required></label><p id="loginError" role="alert" hidden></p><button class="primary">登录</button></form></section>
+<div id="desk" hidden><section id="systemStats" hidden class="system-stats"><div class="system-stats-head"><strong>设备状态</strong><button id="systemStatsReload">刷新</button></div><div id="systemStatsGrid"></div></section><aside><div class="section-caption">存储空间</div><nav aria-label="空间导航"><button id="public"><i class="drive-icon" aria-hidden="true"></i><span>公共空间<small id="publicFree"></small></span></button><button id="private" hidden><i class="drive-icon" aria-hidden="true"></i><span>个人空间<small id="privateFree"></small></span></button><button id="taskNav"><span aria-hidden="true">⇅</span>传输任务</button><button id="changePassword">修改密码</button><button id="backupNav" hidden><i class="drive-icon" aria-hidden="true"></i>备份硬盘</button><button id="accounts" hidden><span aria-hidden="true">♙</span>账号管理</button><button id="auditNav" hidden><span aria-hidden="true">▤</span>操作记录</button></nav>
+</aside>
+<div class="workspace"><section id="files"><div class="heading"><div><h1 id="volume"></h1><span id="usedSpace">正在读取容量…</span></div><div class="capacity"><strong id="freeSpace"></strong><progress id="spaceMeter" max="100" value="0" aria-label="已用配额"></progress></div></div>
+<div id="overallTraffic" hidden title="所有账号的文件站流量，按近两秒平均值估算"><span>总上传 <strong id="overallUpload">—</strong></span><span>总下载 <strong id="overallDownload">—</strong></span></div>
+<div class="address"><div class="arrows"><button id="back" title="后退" aria-label="后退">←</button><button id="forward" title="前进" aria-label="前进">→</button><button id="up" title="上一级" aria-label="上一级">↑</button></div><div id="crumb" aria-label="当前位置"></div><input id="search" type="search" aria-label="筛选当前文件夹" placeholder="筛选当前文件夹…"></div>
+<div class="tools"><div id="toolbar"><button class="primary" id="pickFiles">上传文件</button><button id="pickDir">上传文件夹</button><button id="newDir">新建文件夹</button><button id="reload">刷新</button></div><input hidden multiple type="file" id="fileInput"><input hidden multiple type="file" webkitdirectory id="dirInput"></div>
+<div id="drop"><table><thead><tr><th><button data-sort="name">名称</button></th><th class="modified"><button data-sort="last_modified">修改时间</button></th><th class="kind"><button data-sort="kind">类型</button></th><th class="size"><button data-sort="size">大小</button></th><th>操作</th></tr></thead><tbody id="listing"></tbody></table><p id="empty" hidden></p></div>
+<div class="statusbar"><span id="count"></span><span>可拖入文件或文件夹上传</span></div></section>
+<section id="backups" hidden><div class="backup-heading"><h1>备份硬盘</h1><button id="refreshBackup">刷新</button></div>
+<div class="backup-summary"><strong id="backupState" role="status">读取中…</strong><div id="backupUsage"><strong id="backupUsageText">正在计算备份数据占用…</strong><progress id="backupUsageMeter" max="100" aria-label="备份数据占总容量的比例" hidden></progress></div><span id="backupDisk"></span><div id="backupProgress" hidden><progress id="backupMeter" max="100" aria-label="本次备份进度"></progress><span id="backupNumbers"></span></div><span id="backupLast"></span><span id="backupNext"></span></div>
+<form id="backupSettings"><label>备份方式 <select id="backupMode"><option value="daily">每天定时</option><option value="manual">仅手动</option></select></label>
+<label>每日时间 <input id="backupTime" type="time" required step="60" value="22:00"></label><button>保存计划</button><button type="button" class="primary" id="runBackup">立即备份</button></form>
+<div class="backup-nav"><button id="backupBack" title="后退">←</button><button id="backupForward" title="前进">→</button><button id="publicBackup">公共空间备份</button><button id="privateBackup">个人空间备份</button><button id="pastCopies">备份回收站</button><button id="backupUp">上一级</button></div><p id="backupPath"></p>
+<table><thead><tr><th>备份文件</th><th id="backupDeletedHeading">删除时间</th><th>大小</th><th>操作</th></tr></thead><tbody id="backupEntries"></tbody></table><p id="backupEmpty"></p>
+<details class="backup-history"><summary>最近运行记录</summary><ul id="backupHistory"></ul></details></section>
+
+<section id="users" hidden><h1>普通账号</h1><p class="account-password-note">密码只保存为不可逆哈希。管理员可以查看密码状态和修改时间，无法读取任何账号的明文当前密码。</p><form id="createForm"><input id="newName" placeholder="新账号" aria-label="新账号" autocomplete="off" required><input id="newPass" type="password" placeholder="初始密码" aria-label="初始密码" autocomplete="new-password" required><button class="primary">创建普通账号</button></form><div id="members"></div></section>
+<section id="taskCenter" hidden aria-labelledby="transferTitle">
+  <div class="transfer-head"><h1 id="transferTitle" tabindex="-1">传输任务</h1><button id="closeTasks">返回文件</button></div>
+  <article id="transfer" hidden>
+    <div class="transfer-head"><h2 id="taskName"></h2><span id="taskState" role="status"></span></div>
+    <div id="task"></div>
+    <progress id="meter" max="100" aria-label="文件传输进度"></progress>
+    <div class="transfer-metrics"><span id="detail"></span><strong id="rate"></strong></div>
+    <div class="transfer-actions"><button id="pauseTransfer">暂停</button><button id="resumeTransfer" class="primary" hidden>继续</button><button id="cancelUpload">取消</button></div>
+  </article>
+  <div id="recentTasks"></div>
+</section>
+<section id="audit" hidden aria-labelledby="auditTitle">
+  <div class="audit-heading"><h1 id="auditTitle" tabindex="-1">操作记录</h1><button id="auditReload">刷新</button></div>
+  <section class="online-card" aria-labelledby="onlineTitle">
+    <div class="audit-heading"><h2 id="onlineTitle">当前在线账户</h2><button id="onlineReload">刷新在线状态</button></div>
+    <p id="onlineState" role="status">正在读取在线状态…</p>
+    <div class="audit-table-scroll"><table class="audit-table online-table">
+      <thead><tr><th>账号</th><th>状态</th><th>传输任务</th><th>速度</th><th>客户端</th><th>最后活动</th></tr></thead>
+      <tbody id="onlineRows"></tbody>
+    </table></div>
+  </section>
+  <div class="audit-filters">
+    <label>账号 <select id="auditAccount"><option value="">所有账号</option></select></label>
+    <label>操作 <select id="auditKind"><option value="">全部</option><option value="login">登录</option><option value="upload">上传</option><option value="download">下载</option></select></label>
+  </div>
+  <div class="audit-table-scroll"><table class="audit-table">
+    <thead><tr><th>时间</th><th>账号</th><th>操作</th><th>文件</th><th>大小</th><th>平均速度</th></tr></thead>
+    <tbody id="auditRows"></tbody>
+  </table></div>
+  <p id="auditState" role="status"></p>
+  <div class="audit-pages"><button id="auditPrev" disabled>上一页</button><span id="auditPageNumber" role="status">第 1 页</span><button id="auditNext" disabled>下一页</button></div>
+</section></div></div><p id="notice" role="status"></p></main>
+<dialog id="editor"><form method="dialog"><label id="fieldLabel" for="field"></label><input id="field" autocomplete="off"><div class="dialog-actions"><button value="cancel" formnovalidate>取消</button><button value="ok" class="primary">确定</button></div></form></dialog>
+<dialog id="filePreview" aria-labelledby="previewTitle">
+ <div class="preview-heading"><h2 id="previewTitle"></h2><button id="previewDownload">下载</button><button id="previewClose">关闭</button></div>
+ <p id="previewStatus" role="status"></p>
+ <div id="previewContent"></div>
+</dialog>
+<script src="/ui/preview-page/task-files.js" defer></script><script src="/ui/preview-page/task-backup.js" defer></script><script src="/ui/transfer-page/transfer-center.js" defer></script><script src="/ui/preview-page/audit.js" defer></script><script src="/ui/preview-page/preview.js" defer></script></body></html>

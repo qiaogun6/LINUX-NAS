@@ -1,0 +1,18 @@
+[Unit]
+Description=FileBrowser Quantum (LAN file manager)
+After=network-online.target remote-fs.target
+RequiresMountsFor=/nas/public /nas/private
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0002
+WorkingDirectory=/opt/fbq
+ExecStart=/opt/fbq/filebrowser -c /opt/fbq/config.yaml
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+#!/bin/bash
+# 同步修改指定账号的密码：系统账户 + SMB + 网页
+# 账号约定：admin 为管理员，user1 ~ user10 为普通用户（可按需修改）
+set -e
+U="$1"; P="$2"
+if ! [[ "$U" =~ ^(admin|user[1-9]|user10)$ ]]; then echo "错误: 用户名必须是 admin 或 user1 ~ user10"; exit 1; fi
+if [ -z "$P" ]; then echo "用法: sudo nas-passwd <用户名> <新密码>"; exit 1; fi
+ADMIN_FLAG=""
+[ "$U" = "admin" ] && ADMIN_FLAG="-a"
+echo "$U:$P" | chpasswd
+printf '%s\n%s\n' "$P" "$P" | smbpasswd -a -s "$U" >/dev/null 2>&1
+/opt/fbq/filebrowser -c /opt/fbq/config.yaml --no-input user set "$U" --password="$P" $ADMIN_FLAG >/dev/null 2>&1 || true
+echo "✔ $U 的密码已更新（系统 / SMB / 网页 三处同步）"

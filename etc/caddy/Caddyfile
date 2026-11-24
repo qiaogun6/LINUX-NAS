@@ -1,0 +1,80 @@
+nas.example.lan, 192.168.1.100 {
+	tls /etc/caddy/nas-cert.pem /etc/caddy/nas-key.pem
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>headers delete
+				request>tls delete
+				resp_headers delete
+			}
+		}
+	}
+	@outside not remote_ip 192.168.0.0/16 127.0.0.1 ::1
+	route {
+		respond @outside 403
+		@webdav method PROPFIND MKCOL MOVE COPY LOCK UNLOCK OPTIONS
+		respond @webdav 405
+		header X-Content-Type-Options nosniff
+		header Referrer-Policy same-origin
+		@portalLogin {
+			path /api/v2/user/token /api/v2/token
+			header Sec-Fetch-Site same-origin
+			header Sec-Fetch-Mode cors
+		}
+		header @portalLogin -WWW-Authenticate
+		@preview path /nas-preview/*
+		handle @preview {
+			route {
+				@notRead not method GET HEAD
+				respond @notRead 405
+				forward_auth 127.0.0.1:9081 {
+					uri /nas-preview-auth
+					header_up X-Real-IP {remote_host}
+					copy_headers Authorization X-NAS-Preview-File X-NAS-Preview-Type
+				}
+				rewrite * /api/v2/user/files?path={http.request.header.X-NAS-Preview-File}
+				reverse_proxy 127.0.0.1:9080 {
+					header_up X-Real-IP {remote_host}
+					header_up -Cookie
+					header_up -X-NAS-Preview-File
+					header_up -X-NAS-Preview-Type
+					header_down Content-Type {http.request.header.X-NAS-Preview-Type}
+					header_down Content-Disposition inline
+					header_down Cache-Control "private, no-store"
+					header_down Content-Security-Policy "default-src 'none'; frame-ancestors 'self'"
+				}
+			}
+		}
+		@hardware path /nas-hardware
+		handle @hardware {
+			forward_auth 127.0.0.1:9081 {
+				uri /nas-hardware-auth
+				header_up X-Real-IP {remote_host}
+				copy_headers Authorization
+			}
+			reverse_proxy 127.0.0.1:9082 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+		@dashboard path /nas-space /nas-session /nas-backup/*
+		handle @dashboard {
+			reverse_proxy 127.0.0.1:9081 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+		@portal path / /ui/*
+		handle @portal {
+			root * /opt/lan-nas-ui
+			header Cache-Control "no-store"
+			header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; frame-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'"
+			file_server
+		}
+		handle {
+			reverse_proxy 127.0.0.1:9080 {
+				header_up X-Real-IP {remote_host}
+			}
+		}
+	}
+}

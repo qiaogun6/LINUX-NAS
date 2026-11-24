@@ -1,0 +1,8 @@
+[Unit]
+Description=NAS hardware statistics
+After=network.target
+[Service]
+ExecStart=/usr/bin/python3 -B /opt/lan-nas-ui/hardware_api.py
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

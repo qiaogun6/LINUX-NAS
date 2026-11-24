@@ -1,0 +1,18 @@
+[Unit]
+Description=NAS web storage usage
+After=lan-sftpgo.service
+RequiresMountsFor=/nas
+[Service]
+User=naswebsvc
+Group=naswebsvc
+ExecStart=/usr/bin/python3 -B /opt/lan-nas-ui/space_api.py
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/nas-transfers
+ProtectHome=yes
+CapabilityBoundingSet=
+InaccessiblePaths=/etc/lan-sftpgo /mnt/backup /nas/private /nas/public
+[Install]
+WantedBy=multi-user.target

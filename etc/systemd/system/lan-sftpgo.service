@@ -1,0 +1,20 @@
+[Unit]
+Description=LAN NAS file service (SFTPGo Community)
+After=local-fs.target network.target
+RequiresMountsFor=/nas
+[Service]
+User=naswebsvc
+Group=naswebsvc
+UMask=0077
+WorkingDirectory=/var/lib/lan-sftpgo
+EnvironmentFile=/etc/lan-sftpgo/bootstrap
+ExecStart=/opt/lan-sftpgo/usr/bin/sftpgo serve --config-dir /etc/lan-sftpgo --log-file-path "" --log-level info
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/lan-sftpgo /nas/public /nas/private
+[Install]
+WantedBy=multi-user.target

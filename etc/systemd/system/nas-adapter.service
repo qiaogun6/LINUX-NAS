@@ -1,0 +1,22 @@
+[Unit]
+Description=NAS management adapter (loopback only)
+After=network-online.target fbq.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+ExecStart=/usr/bin/python3 /opt/nas-tools/nas_adapter.py
+Restart=always
+RestartSec=3
+
+# 安全加固
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/backups/fbq
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

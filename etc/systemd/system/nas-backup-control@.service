@@ -1,0 +1,13 @@
+[Unit]
+Description=Handle local NAS backup control request
+[Service]
+ExecStart=/usr/bin/python3 -B /usr/local/lib/lan-nas/backup_control.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/etc/systemd/system/nas-backup.timer.d /var/lib/nas-backup-dashboard /mnt/backup/current /mnt/backup/versions
+RestrictAddressFamilies=AF_UNIX

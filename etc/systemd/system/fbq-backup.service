@@ -1,0 +1,6 @@
+[Unit]
+Description=FileBrowser Quantum DB & config backup
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/fbq-backup.sh

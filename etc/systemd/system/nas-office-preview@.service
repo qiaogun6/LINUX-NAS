@@ -1,0 +1,27 @@
+[Unit]
+Description=Convert a NAS document to PDF
+[Service]
+Type=simple
+DynamicUser=yes
+User=nasoffice
+ExecStart=/usr/bin/python3 -I /usr/local/lib/lan-nas/office_preview.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+UMask=0077
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+InaccessiblePaths=/nas /mnt/backup /etc/lan-sftpgo /var/lib/lan-sftpgo /var/lib/nas-audit
+MemoryMax=512M
+TasksMax=48
+CPUQuota=100%
+LimitFSIZE=50331648
+RuntimeMaxSec=50
+
