@@ -97,9 +97,16 @@ function row(parent,title,size,actions){
  const a=document.createElement('div');a.className='actions';a.append(...actions);r.append(name,s,a);parent.append(r);
 }
 const isDir=e=>(e.mode&0x80000000)!==0;
-function ask(label,secret=false,value=''){
- const d=$('editor');$('fieldLabel').textContent=label;$('field').type=secret?'password':'text';$('field').value=value;
- return new Promise(resolve=>{d.returnValue='';d.addEventListener('close',()=>{const v=$('field').value;$('field').value='';resolve(d.returnValue==='ok'?v:null)},{once:true});d.showModal();$('field').select()});
+function ask(label,secret=false){
+ const fallback=()=>Promise.resolve(window.prompt(label,''));
+ const d=$('editor');
+ if(!d||typeof d.showModal!=='function')return fallback();
+ $('fieldLabel').textContent=label;$('field').type=secret?'password':'text';$('field').value='';
+ return new Promise(resolve=>{
+  d.returnValue='';
+  d.addEventListener('close',()=>{const v=$('field').value;$('field').value='';resolve(d.returnValue==='ok'?v:null)},{once:true});
+  try{d.showModal();$('field').focus()}catch{fallback().then(resolve)}
+ });
 }
 function safeName(name){if(!name||name==='.'||name==='..'||/[\\/\x00-\x1f]/.test(name)) throw Error('名称无效');return name}
 const spaces = {public:'公共空间',private:'个人空间'};
@@ -298,9 +305,7 @@ function renderList(){
   if(viewable)actions.append(button('预览',()=>openPreview(p,item)));
   if(folder)actions.append(button('压缩下载',()=>downloadArchive(p,item)));
   actions.append(button('下载',()=>download(p,item)));
-  if(username==='admin')actions.append(button('移动',()=>moveEntry(p,item)));
-  if(username==='admin')actions.append(button('重命名',()=>renameEntry(p,item)));
-  if(username==='admin')actions.append(button('删除',async()=>{
+  if(username==='nas0')actions.append(button('删除',async()=>{
    if(confirm('删除“'+item.name+'”？')){if(folder){msg('正在逐层删除 '+item.name+'…');await deleteDirectoryTree(p)}else await api(files(p),{method:'DELETE'});folderSizeCache.clear();await browse(parent)}
   }));
   cell(row,'',actions);el.append(row);
@@ -322,62 +327,6 @@ async function deleteDirectoryTree(target){
   }
  }
  try{await api(dirs(target),{method:'DELETE'})}catch(error){if(error.status!==404)throw error}
-}
-function pickMoveTarget(itemName,source){
- return new Promise(resolve=>{
-  const dialog=document.createElement('dialog');
-  const title=document.createElement('h3');title.textContent='移动「'+itemName+'」到…';
-  const nav=document.createElement('div');nav.className='actions';
-  const where=document.createElement('p');where.style.color='#456269';where.style.fontSize='14px';where.style.margin='10px 0';
-  const listBox=document.createElement('div');listBox.style.maxHeight='280px';listBox.style.overflow='auto';listBox.style.border='1px solid #e3e9e9';listBox.style.borderRadius='8px';listBox.style.padding='4px 10px';
-  const foot=document.createElement('div');foot.className='actions';foot.style.justifyContent='flex-end';foot.style.marginTop='12px';
-  let current=source.slice(0,source.lastIndexOf('/'))||'/';
-  const confirm=button('移动到这里',()=>{
-   const dest=join(current,itemName);
-   dialog.close(dest);
-  },'primary');
-  foot.append(button('取消',()=>dialog.close('')),confirm);
-  async function render(){
-   const dest=join(current,itemName);
-   const blocked=dest===source?'已经在这个目录下':dest.startsWith(source+'/')?'不能移动到它自己的子目录里':'';
-   confirm.disabled=!!blocked;
-   where.textContent='目标位置：'+dest+(blocked?'（'+blocked+'）':'');
-   listBox.replaceChildren();
-   let entries;
-   try{entries=await list(current)}
-   catch(err){listBox.textContent='无法读取此目录（'+(err.message||err.status)+'）';return}
-   const dirs=entries.filter(isDir).sort((a,b)=>collator.compare(a.name,b.name));
-   if(!dirs.length){listBox.textContent='此目录下没有子文件夹';return}
-   for(const item of dirs)listBox.append(button(item.name,()=>{current=join(current,item.name);render()},'folder'));
-  }
-  nav.append(button('上一级',()=>{current=current.slice(0,current.lastIndexOf('/'))||'/';render()}),
-    button('根目录',()=>{current='/';render()}),
-    button('公共空间',()=>{current='/public';render()}),
-    button('个人空间',()=>{current='/private';render()}));
-  dialog.append(title,nav,where,listBox,foot);
-  dialog.addEventListener('close',()=>{resolve(dialog.returnValue||null);dialog.remove()});
-  document.body.append(dialog);
-  dialog.showModal();render();
- });
-}
-async function moveEntry(source,item){
- const target=await pickMoveTarget(item.name,source);
- if(!target)return;
- await api('/user/file-actions/move?path='+enc(source)+'&target='+enc(target),{method:'POST'});
- folderSizeCache.clear();
- await browse();
- msg('已移动「'+item.name+'」到 '+target);
-}
-async function renameEntry(source,item){
- const raw=await ask('新名称',false,item.name);
- if(raw===null)return;
- const name=safeName(raw.trim());
- if(name===item.name)return;
- const parent=source.slice(0,source.lastIndexOf('/'))||'/';
- await api('/user/file-actions/move?path='+enc(source)+'&target='+enc(join(parent,name)),{method:'POST'});
- folderSizeCache.clear();
- await browse();
- msg('已重命名为「'+name+'」');
 }
 function showWorkspace(panel,selected){
  sizeLookup?.abort();
@@ -441,8 +390,10 @@ $('loginForm').onsubmit=async event=>{
     try{await browse('/public')}catch(error){await releaseSession();throw error}
     password.value='';
     $('identity').textContent=username;
-    for(const id of ['private','accounts','backupNav','auditNav'])$(id).hidden=username!=='admin';
-    $('changePassword').hidden=username==='admin';
+    for(const id of ['private','accounts','backupNav','auditNav'])$(id).hidden=username!=='nas0';
+    // The administrator uses /admin/changepwd, while ordinary accounts use
+    // /user/changepwd. Keep this control visible for both account types.
+    $('changePassword').hidden=false;
     $('systemStats').hidden=false;
     $('login').hidden=true;
     $('desk').hidden=false;
@@ -471,12 +422,30 @@ $('changePassword').onclick=handle(async()=>{
  if(next.length<6)throw Error('密码至少需要 6 个字符');
  const confirmPassword=await ask('再次输入新密码',true);if(!confirmPassword)return;
  if(next!==confirmPassword)throw Error('两次输入的新密码不一致');
- await api('/user/changepwd',{method:'PUT',body:{current_password:current,new_password:next}});
- credentials=basic(username,next);tokens.clear();await auth(false);await heartbeatSession();msg('密码已修改');
+  const admin=username==='nas0';
+  if(admin){
+   // nas0 exists in both SFTPGo's admin and user stores in this deployment.
+   // The web page logs in through /user/token, so both records must change.
+   const user=await (await api('/users/'+enc(username),{admin:true})).json();
+   user.password=next;
+   await api('/users/'+enc(username),{method:'PUT',admin:true,body:user});
+   const profile=await (await api('/admins/'+enc(username),{admin:true})).json();
+   profile.password=next;
+   await api('/admins/'+enc(username),{method:'PUT',admin:true,body:profile});
+  }else{
+   await api('/user/changepwd',{method:'PUT',body:{current_password:current,new_password:next}});
+  }
+  credentials=basic(username,next);tokens.clear();
+  // Password changes invalidate the old bearer token. Re-authenticate both
+  // the file session and the admin API before continuing to use the page.
+  await auth(false,true);
+  if(admin)await auth(true);
+  await heartbeatSession();
+  msg('密码已修改');
 });
 $('up').onclick=handle(()=>browse(path.slice(0,path.lastIndexOf('/'))));$('reload').onclick=handle(()=>browse());
  $('newDir').onclick=handle(async()=>{const name=await ask('文件夹名称');if(!name)return;await api(dirs(join(path,safeName(name))),{method:'POST'});folderSizeCache.clear();await browse()});
- $('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='admin')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,max_sessions:1,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
+ $('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='nas0')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,max_sessions:1,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
 function uploadFile(p,file,token,tick,signal){
  return new Promise((resolve,reject)=>{
   signal.throwIfAborted();
@@ -592,7 +561,7 @@ async function upload(source,target=path){await transfer('上传',Array.isArray(
    else prepared.push(entry);
   }
   const folders2=prepared.filter(x=>!x.file),data2=prepared.filter(x=>x.file);
-  const checkExisting=retryingUpload||username!=='admin'||folders2.length>0||data2.some(item=>item.name.includes('/'));
+  const checkExisting=retryingUpload||username!=='nas0'||folders2.length>0||data2.some(item=>item.name.includes('/'));
   const folders=folders2,data=data2;
   total=data.reduce((n,x)=>n+x.file.size,0);count=data.length;
   for(const e of folders){
@@ -705,76 +674,26 @@ zone.ondrop=handle(async e=>{e.preventDefault();zone.classList.remove('hover');c
 });
 async function downloadMobileFile(source,item,control,popup){
  const {signal}=control;
- const response=await api(files(source),{signal});
- const total=item.size||Number(response.headers.get('Content-Length'))||0;
- const reader=response.body?.getReader();
- const chunks=[];let done=0;
- if(reader){
-  for(;;){
-   signal.throwIfAborted();
-   const part=await reader.read();if(part.done)break;
-   chunks.push(part.value);done+=part.value.byteLength;activeTask.addBytes(part.value.byteLength);
-   progress('下载 · '+item.name,done,total,0,1);
+ signal.throwIfAborted();
+ const response=await fetch('/nas-download-ticket',{method:'POST',headers:{Authorization:await auth(),'Content-Type':'application/json'},body:JSON.stringify({path:source}),signal,cache:'no-store'});
+ let data={};try{data=await response.json()}catch{}
+ if(!response.ok||!data.url)throw Error(data.error||'无法创建下载链接（'+response.status+'）');
+ const url=new URL(data.url,location.href).href;
+ // The ticket endpoint returns a normal attachment response. Navigating a
+ // popup to it lets mobile browsers stream to their download manager instead
+ // of buffering the complete file in a Blob first.
+  if(popup&&!popup.closed)popup.location=url;
+  else{
+   // A few mobile Edge builds return null from window.open even when the
+   // original click was trusted. Use a real navigation link as the fallback;
+   // the server's attachment headers then hand the stream to the download
+   // manager without buffering the whole file in JavaScript.
+   const link=document.createElement('a');link.href=url;link.target='_blank';link.rel='noopener';link.download=item.name;link.hidden=true;
+   document.body.append(link);link.click();link.remove();
   }
-  reader.releaseLock();
- }else{const blob=await response.blob();chunks.push(blob);done=blob.size;activeTask.addBytes(done)}
- const blob=new Blob(chunks,{type:response.headers.get('Content-Type')||'application/octet-stream'});
- const url=URL.createObjectURL(blob);
- if(popup&&!popup.closed)popup.location=url;
- else{
-  const link=document.createElement('a');link.href=url;link.download=item.name;link.rel='noopener';link.hidden=true;
-  document.body.append(link);link.click();link.remove();
- }
- setTimeout(()=>URL.revokeObjectURL(url),60000);
- progress('下载完成',done,total,1,1);
+ const total=item.size||0;activeTask.addBytes(total);progress('已交给浏览器下载',total,total,1,1);
 }
 
-// Chromium refuses to create .dll/.sys/.lnk files through getFileHandle
-// ("Name is not allowed") — a write-blocklist for dangerous extensions. Those
-// files are packed into one tar.gz the user extracts locally instead.
-const isBlockedLocalName=err=>!!err&&/Name is not allowed/.test(err.message||'');
-async function openLocalFile(parent,name){
- try{return await parent.getFileHandle(name,{create:true})}
- catch(err){if(!isBlockedLocalName(err))throw err;return null}
-}
-async function streamTarGz(jobs,sink,control,label,total){
- const stream=new CompressionStream('gzip'),writer=stream.writable.getWriter();
- const pipe=sink?stream.readable.pipeTo(sink):new Response(stream.readable).blob();
- try{
-  let done=0;
-  for(const job of jobs){
-   const response=await control.step(async signal=>api(files(job.remote),{signal}));await writer.write(tarHeader(job.name,job.size,false));
-   const reader=response.body.getReader();for(;;){const part=await reader.read();if(part.done)break;await writer.write(part.value);done+=part.value.byteLength;activeTask.addBytes(part.value.byteLength);progress(label+' · '+job.name,done,total,0,jobs.length)}
-   const padding=(512-job.size%512)%512;if(padding)await writer.write(new Uint8Array(padding));
-  }
-  await writer.write(new Uint8Array(1024));await writer.close();
-  if(sink){await pipe;return {done}}
-  return {done,blob:await pipe};
- }catch(err){await writer.abort().catch(()=>{});await pipe.catch(()=>{});throw err}
-}
-function notifyBlocked(archiveName,destLabel,entries){
- return new Promise(resolve=>{
-  const dialog=document.createElement('dialog');
-  const title=document.createElement('h3');
-  title.textContent='有 '+entries.length+' 个文件被浏览器拦截，已打包下载';
-  const body=document.createElement('div');body.style.lineHeight='1.9';
-  const lines=[
-   '浏览器安全策略不允许网页直接写入 .dll / .sys / .lnk 文件，这些文件已压缩为：',
-   '　'+archiveName+'（已保存到「'+destLabel+'」文件夹）',
-   '请把压缩包解压到当前文件夹，文件会按原来的目录位置自动归位，之后即可正常运行：',
-   '1. 在「'+destLabel+'」中右键该压缩包 →「全部解压缩」（或用 7-Zip / WinRAR）',
-   '2. 解压目标选择“当前文件夹”，提示覆盖时选「替换」',
-   '包含文件：'+entries.slice(0,6).map(e=>e.name).join('、')+(entries.length>6?' 等 '+entries.length+' 个':''),
-  ];
-  for(const line of lines){const p=document.createElement('p');p.textContent=line;p.style.margin='6px 0';body.append(p)}
-  const foot=document.createElement('div');foot.className='actions';foot.style.justifyContent='flex-end';foot.style.marginTop='12px';
-  foot.append(button('我知道了',()=>dialog.close('ok'),'primary'));
-  dialog.append(title,body,foot);
-  dialog.addEventListener('close',()=>{resolve();dialog.remove()});
-  document.body.append(dialog);
-  dialog.showModal();
- });
-}
 async function downloadArchive(source,item){
  await transfer('下载',item.name+'.tar.gz',async control=>{
   const jobs=[];let total=0;
@@ -786,46 +705,33 @@ async function downloadArchive(source,item){
    }
   }
   await scan(source,item.name);progress('准备压缩下载',0,total,0,jobs.length);
-  // Stream straight to the chosen folder: building the archive in memory
-  // crashed on large folders, and the blob download link renamed retries to
-  // "name (1)" which forced a fresh start.
-  let parent=null,sink=null;
-  if(window.showDirectoryPicker){
-   parent=await showDirectoryPicker({mode:'readwrite'});
-   sink=await (await parent.getFileHandle(item.name+'.tar.gz',{create:true})).createWritable();
+  const stream=new CompressionStream('gzip'),writer=stream.writable.getWriter(),output=new Response(stream.readable).blob();let done=0;
+  for(const job of jobs){
+   const response=await control.step(async signal=>api(files(job.remote),{signal}));await writer.write(tarHeader(job.name,job.size,false));
+   const reader=response.body.getReader();for(;;){const part=await reader.read();if(part.done)break;await writer.write(part.value);done+=part.value.byteLength;activeTask.addBytes(part.value.byteLength);progress('压缩下载 · '+job.name,done,total,0,jobs.length)}
+   const padding=(512-job.size%512)%512;if(padding)await writer.write(new Uint8Array(padding));
   }
-  const result=await streamTarGz(jobs,sink,control,'压缩下载',total);
-  if(result.blob){
-   const url=URL.createObjectURL(result.blob),link=document.createElement('a');link.href=url;link.download=item.name+'.tar.gz';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
-  }
-  progress('下载完成',result.done,total,jobs.length,jobs.length);
+  await writer.write(new Uint8Array(1024));await writer.close();const blob=await output,url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=item.name+'.tar.gz';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);progress('下载完成',done,total,jobs.length,jobs.length);
  });
 }
 
 async function download(source,item){
- const folder=isDir(item),mobileFile=!folder&&!window.showDirectoryPicker;
+ const folder=isDir(item),mobileFile=!folder&&!window.showSaveFilePicker;
  const popup=mobileFile?window.open('about:blank','_blank'):null;
  await transfer('下载',item.name,async control=>{
   if(folder&&!window.showDirectoryPicker)throw Error('手机端暂不支持整文件夹下载，请打开文件夹后逐个下载文件。');
   if(mobileFile){await downloadMobileFile(source,item,control,popup);return}
-  let container=null,single=null,dropTarget=null,destLabel='';
-  const parent=await showDirectoryPicker({mode:'readwrite'});
+  let container=null,single=null;
   if(folder){
+   const parent=await showDirectoryPicker({mode:'readwrite'});
    // Reuse the selected folder so a retry can find files already written by
    // the previous attempt. A new "(1)" folder would defeat resume.
    container=await parent.getDirectoryHandle(item.name,{create:true});
-   dropTarget=container;destLabel=parent.name+'/'+item.name;
-  }else{
-   // Write under the original name inside the chosen folder so a retry finds
-   // the previous attempt's file and resumes, instead of the save dialog
-   // renaming the target to "name (1)" and forcing a fresh download.
-   single=await openLocalFile(parent,item.name);
-   dropTarget=parent;destLabel=parent.name;
-  }
+  }else single=await showSaveFilePicker({suggestedName:item.name});
   const first={p:source,e:item,parts:[]};
   async function batch(seeds,control){
    const {signal}=control;signal.throwIfAborted();
-   const jobs=[],failed=[],blocked=[],cache=new Map([['',container]]);
+   const jobs=[],failed=[],cache=new Map([['',container]]);
    let total=0,done=0,completed=0;
    function failure(job,stage,err){
     failed.push(job);
@@ -857,13 +763,7 @@ async function download(source,item){
     await control.checkpoint();
     const size=job.e.size||0;let wrote=0,writer,validator='',stage='打开本地文件';
     try{
-     const out=single||await openLocalFile(container?await directory(job.parts):dropTarget,job.e.name);
-     if(!out){
-      // Blocked name (.dll/.sys/.lnk): collect and pack into one tar.gz at the
-      // end — extracting it locally writes the original names unrestricted.
-      blocked.push({remote:job.p,name:[...job.parts,job.e.name].join('/'),size});
-      continue;
-     }
+     const out=single||await(await directory(job.parts)).getFileHandle(job.e.name,{create:true});
      try{wrote=(await out.getFile()).size}catch(error){if(error.name!=='NotFoundError')throw error}
      if(wrote>size){wrote=0;writer=await out.createWritable()}
      else if(wrote===size){done+=size;completed++;progress('跳过已完成 · '+job.e.name,done,total,completed,jobs.length);continue}
@@ -904,16 +804,6 @@ async function download(source,item){
      stage='保存本地文件';await writer.close();writer=null;done+=wrote;completed++;
     }catch(err){if(writer)await writer.abort().catch(()=>{});signal.throwIfAborted();failure(job,stage,err)}
     progress('下载中',done,total,completed,jobs.length);
-   }
-   if(blocked.length){
-    const archiveName=folder?'受阻文件-解压到本文件夹.tar.gz':item.name+'.tar.gz';
-    const blockedBytes=blocked.reduce((n,j)=>n+j.size,0);
-    progress('打包浏览器拦截的文件',done,total,completed,jobs.length);
-    const sink=await (await dropTarget.getFileHandle(archiveName,{create:true})).createWritable();
-    await streamTarGz(blocked,sink,control,'打包受阻文件',blockedBytes);
-    done+=blockedBytes;completed+=blocked.length;
-    progress('打包完成',done,total,completed,jobs.length);
-    await notifyBlocked(archiveName,destLabel,blocked);
    }
    progress(failed.length?'部分文件未保存':'下载完成',done,total,completed,jobs.length);
    if(failed.length){

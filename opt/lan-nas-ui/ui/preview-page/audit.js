@@ -56,7 +56,7 @@ function renderOnline(data){
 }
 
 async function loadOnline(){
- if(username!=='admin'||$('audit').hidden)return;
+ if(username!=='nas0'||$('audit').hidden)return;
  const ticket=++onlineTicket;
  $('onlineState').textContent='正在读取在线状态…';
  try{const data=await readOnline();if(ticket===onlineTicket&&!$('audit').hidden)renderOnline(data)}
@@ -92,7 +92,7 @@ function renderAudit(data){
 }
 
 async function loadAudit(){
- if(username!=='admin')return;
+ if(username!=='nas0')return;
  const ticket=++auditTicket;
  $('auditPageNumber').textContent='第 '+(auditPage+1)+' 页';
  const params=new URLSearchParams({audit:'1'});
@@ -118,7 +118,7 @@ function resetAudit(){
 }
 
 $('auditNav').onclick=()=>{
- if(username!=='admin')return;
+ if(username!=='nas0')return;
  ++page;showWorkspace('audit','auditNav');
  $('auditTitle').focus({preventScroll:true});
  resetAudit();loadOnline();clearInterval(onlineTimer);onlineTimer=setInterval(loadOnline,5000);

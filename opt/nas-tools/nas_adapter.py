@@ -129,16 +129,16 @@ def get_users_with_status() -> list:
             username = row[0]
             users.append({
                 "username": username,
-                "admin": username == "admin",  # admin 是管理员
+                "admin": username == "nas0",  # nas0 是管理员
                 "disabled": disabled_map.get(username, {}).get("disabled", False),
                 "scope": "/",
                 "permissions": {
                     "view": True,
                     "download": True,
                     "create": True,
-                    "modify": username == "admin",
-                    "delete": username == "admin",
-                    "admin": username == "admin",
+                    "modify": username == "nas0",
+                    "delete": username == "nas0",
+                    "admin": username == "nas0",
                     "api": False,
                     "share": False,
                     "realtime": False,

@@ -1,8 +1,7 @@
-"""Read file sizes, space quotas and backup status for authenticated NAS clients."""
+"""Authenticated NAS dashboard API for quotas, previews, downloads, sessions and backup control."""
 import base64
 import json
 import os
-import shutil
 import secrets
 import sqlite3
 import socket
@@ -14,13 +13,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import BoundedSemaphore, Lock, Thread
 from time import monotonic, sleep
 from urllib.error import HTTPError
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 from preview_support import PreviewSupport
 
 DB = "file:/var/lib/lan-sftpgo/nas.db?mode=ro"
 AUDIT_DB = "file:/var/lib/nas-audit/events.sqlite?mode=ro"
-RECYCLE_ROOT = "/mnt/backup/versions"
 RECYCLE_META = "/var/lib/nas-backup-dashboard/recycle.json"
 ROOT_LIST = "http://127.0.0.1:9080/api/v2/user/dirs?path=%2F"
 SIZE_SCANS = BoundedSemaphore(4)
@@ -30,6 +28,9 @@ traffic_sample = None
 SESSION_TTL = 90
 session_lock = Lock()
 sessions = {}
+download_ticket_lock = Lock()
+download_tickets = {}
+DOWNLOAD_TICKET_TTL = 300
 # This deployment maps each space to a user directly or through their primary group.
 USAGE = """
 WITH mappings AS (
@@ -68,6 +69,14 @@ def clean_sessions(now=None):
         for name, state in list(sessions.items()):
             if now - state["last_seen"] > SESSION_TTL:
                 del sessions[name]
+
+
+def clean_download_tickets(now=None):
+    now = monotonic() if now is None else now
+    with download_ticket_lock:
+        for ticket, state in list(download_tickets.items()):
+            if state["expires"] <= now:
+                del download_tickets[ticket]
 
 
 def session_snapshot():
@@ -172,6 +181,8 @@ class SpaceHandler(PreviewSupport, BaseHTTPRequestHandler):
                 return self.reply(503, {})
         if url.path == "/nas-session":
             return self.online_status() if parse_qs(url.query).get("view") == ["1"] else self.reply(400, {})
+        if url.path == "/nas-download":
+            return self.download_from_ticket(parse_qs(url.query))
         if url.path in ("/nas-backup/status", "/nas-backup/usage"):
             return self.backup_request(url.path.rsplit("/", 1)[-1])
         if url.path == "/nas-backup/recycle-meta":
@@ -211,6 +222,48 @@ class SpaceHandler(PreviewSupport, BaseHTTPRequestHandler):
             return self.reply(exc.code if exc.code in (401,403) else 503, {})
         except (OSError, sqlite3.Error, ValueError, IndexError, KeyError):
             return self.reply(503, {})
+
+    def download_from_ticket(self, query):
+        values = query.get("ticket", [])
+        if len(values) != 1 or not values[0] or len(values[0]) > 256:
+            return self.reply(404, {})
+        clean_download_tickets()
+        with download_ticket_lock:
+            state = download_tickets.get(values[0])
+        if not state:
+            return self.reply(404, {})
+        path, token, remote = state["path"], state["token"], state["remote"]
+        upstream = "http://127.0.0.1:9080/api/v2/user/files?" + urlencode({"path": path})
+        headers = {"Authorization": token, "X-Real-IP": remote}
+        for name in ("Range", "If-Range"):
+            value = self.headers.get(name)
+            if value:
+                headers[name] = value
+        try:
+            with urlopen(Request(upstream, headers=headers), timeout=15) as response:
+                self.send_response(response.status)
+                copied = {"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "ETag", "Last-Modified"}
+                for name in copied:
+                    value = response.headers.get(name)
+                    if value:
+                        self.send_header(name, value)
+                filename = path.rsplit("/", 1)[-1] or "download"
+                fallback = "".join(ch if 32 <= ord(ch) < 127 and ch not in '\\"\\\\' else "_" for ch in filename) or "download"
+                self.send_header(
+                    "Content-Disposition",
+                    'attachment; filename="' + fallback + '"; filename*=UTF-8\'\'' + quote(filename, safe=""),
+                )
+                self.send_header("Cache-Control", "private, no-store")
+                self.end_headers()
+                while True:
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except HTTPError as exc:
+            return self.reply(exc.code if exc.code in (401, 403, 404, 416) else 503, {})
+        except (ConnectionError, OSError):
+            return
 
     def online_status(self):
         try:
@@ -301,7 +354,7 @@ class SpaceHandler(PreviewSupport, BaseHTTPRequestHandler):
             response.read()
         encoded = token.split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(encoded+"="*(-len(encoded)%4)))
-        return 200 if claims["username"]=="admin" else 403
+        return 200 if claims["username"]=="nas0" else 403
 
     def audit_records(self, query):
         try:
@@ -347,12 +400,45 @@ class SpaceHandler(PreviewSupport, BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/nas-space?preview=1":
             return self.preview_request()
+        if self.path == "/nas-download-ticket":
+            return self.issue_download_ticket()
         if self.path == "/nas-session":
             return self.session_request()
         actions = {"/nas-backup/run":"run", "/nas-backup/schedule":"schedule", "/nas-backup/cleanup":"cleanup", "/nas-backup/delete":"delete"}
         if self.path not in actions:
             return self.reply(404, {})
         return self.backup_request(actions[self.path])
+
+    def issue_download_ticket(self):
+        token = self.headers.get("Authorization", "")
+        try:
+            token_identity(token, self.headers.get("X-Real-IP", "127.0.0.1"))
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 8192:
+                return self.reply(400, {})
+            body = json.loads(self.rfile.read(size))
+            path = body.get("path", "")
+            if (not isinstance(path, str) or len(path) > 4096 or
+                    not (path == "/public" or path == "/private" or path.startswith("/public/") or path.startswith("/private/")) or
+                    any(part in ("", ".", "..") or "\x00" in part for part in path.split("/")[1:])):
+                return self.reply(400, {})
+            clean_download_tickets()
+            ticket = secrets.token_urlsafe(32)
+            with download_ticket_lock:
+                if len(download_tickets) >= 256:
+                    oldest = min(download_tickets, key=lambda key: download_tickets[key]["expires"])
+                    del download_tickets[oldest]
+                download_tickets[ticket] = {
+                    "path": path,
+                    "token": token,
+                    "remote": self.headers.get("X-Real-IP", "127.0.0.1"),
+                    "expires": monotonic() + DOWNLOAD_TICKET_TTL,
+                }
+            return self.reply(200, {"url": "/nas-download?ticket=" + ticket, "expires_in": DOWNLOAD_TICKET_TTL})
+        except HTTPError as exc:
+            return self.reply(exc.code if exc.code in (401, 403) else 503, {})
+        except (ValueError, TypeError, KeyError, IndexError, OSError):
+            return self.reply(400, {})
 
     def recycle_metadata(self):
         try:
@@ -436,23 +522,17 @@ class SpaceHandler(PreviewSupport, BaseHTTPRequestHandler):
             status = self.admin_status()
             if status != 200:
                 return self.reply(status,{})
-            # Filesystem deletions run in the backup-control helper (root): this
-            # service cannot reach /mnt/backup and must not need to.
             command = {"op":operation}
-            if operation == "schedule":
+            if operation in ("schedule", "cleanup", "delete"):
                 size = int(self.headers.get("Content-Length","0"))
-                if not 0 < size <= 256:
+                limit = 256 if operation == "schedule" else 4096
+                if not 0 < size <= limit:
                     return self.reply(400,{})
                 fields = json.loads(self.rfile.read(size))
-                command.update(enabled=fields["enabled"],time=fields["time"])
-            elif operation in ("cleanup","delete"):
-                size = int(self.headers.get("Content-Length","0"))
-                if not 0 < size <= 4096:
-                    return self.reply(400,{})
-                fields = json.loads(self.rfile.read(size))
-                if not isinstance(fields.get("path"),str):
-                    return self.reply(400,{})
-                command["path"] = fields["path"]
+                if operation == "schedule":
+                    command.update(enabled=fields["enabled"],time=fields["time"])
+                else:
+                    command["path"] = fields["path"]
             with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as channel:
                 channel.settimeout(30)
                 channel.connect("/run/nas-backup-control.sock")

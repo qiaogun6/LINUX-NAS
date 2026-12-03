@@ -48,7 +48,7 @@ function renderAudit(data){
 }
 
 async function loadAudit(){
- if(username!=='admin')return;
+ if(username!=='nas0')return;
  const ticket=++auditTicket;
  const params=new URLSearchParams({audit:'1'});
  const account=$('auditAccount').value,kind=$('auditKind').value,before=auditCursors[auditPage];
@@ -73,7 +73,7 @@ function resetAudit(){
 }
 
 $('auditNav').onclick=()=>{
- if(username!=='admin')return;
+ if(username!=='nas0')return;
  ++page;showWorkspace('audit','auditNav');
  $('auditTitle').focus({preventScroll:true});
  resetAudit();

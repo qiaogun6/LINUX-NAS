@@ -1,4 +1,6 @@
 nas.example.lan, 192.168.1.100 {
+	# Use the LAN certificate already distributed to client devices. Caddy's
+	# internal CA is not trusted by phones, which breaks media and downloads.
 	tls /etc/caddy/nas-cert.pem /etc/caddy/nas-key.pem
 	log {
 		output stderr
@@ -58,7 +60,7 @@ nas.example.lan, 192.168.1.100 {
 				header_up X-Real-IP {remote_host}
 			}
 		}
-		@dashboard path /nas-space /nas-session /nas-backup/*
+		@dashboard path /nas-space /nas-session /nas-download* /nas-download-ticket /nas-backup/*
 		handle @dashboard {
 			reverse_proxy 127.0.0.1:9081 {
 				header_up X-Real-IP {remote_host}

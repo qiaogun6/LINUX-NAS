@@ -190,7 +190,7 @@ function renderList(){
   cell(row,'modified',Number.isNaN(when)?'—':dates.format(when));
   cell(row,'kind',kind(item));sizeCell(row,item);
   const actions=document.createElement('div');actions.className='actions';actions.append(button('下载',()=>download(p,item)));
-  if(username==='admin')actions.append(button('删除',async()=>{
+  if(username==='nas0')actions.append(button('删除',async()=>{
    if(confirm('删除“'+item.name+'”？')){await api(folder?dirs(p):files(p),{method:'DELETE'});await browse(parent)}
   }));
   cell(row,'',actions);el.append(row);
@@ -257,7 +257,7 @@ $('loginForm').onsubmit=async event=>{
     await browse('/public');
     password.value='';
     $('identity').textContent=username;
-    for(const id of ['private','accounts','backupNav','auditNav'])$(id).hidden=username!=='admin';
+    for(const id of ['private','accounts','backupNav','auditNav'])$(id).hidden=username!=='nas0';
     $('login').hidden=true;
     $('desk').hidden=false;
     $('logout').hidden=false;
@@ -279,7 +279,7 @@ $('logout').onclick=()=>{if(!busy||confirm('退出将中断本页传输，继续
 $('public').onclick=handle(()=>browse('/public'));$('private').onclick=handle(()=>browse('/private'));$('accounts').onclick=handle(accounts);
 $('up').onclick=handle(()=>browse(path.slice(0,path.lastIndexOf('/'))));$('reload').onclick=handle(()=>browse());
 $('newDir').onclick=handle(async()=>{const name=await ask('文件夹名称');if(!name)return;await api(dirs(join(path,safeName(name))),{method:'POST'});await browse()});
-$('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='admin')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
+$('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='nas0')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
 function uploadFile(p,file,token,tick,signal){
  return new Promise((resolve,reject)=>{
   signal.throwIfAborted();
@@ -324,7 +324,7 @@ async function upload(source,target=path){await transfer('上传',Array.isArray(
   const entries=typeof source==='function'?await control.step(source):source;
   signal.throwIfAborted();
   const folders=entries.filter(x=>!x.file),data=entries.filter(x=>x.file);
-  const checkExisting=username!=='admin'||folders.length>0||data.some(item=>item.name.includes('/'));
+  const checkExisting=username!=='nas0'||folders.length>0||data.some(item=>item.name.includes('/'));
   total=data.reduce((n,x)=>n+x.file.size,0);count=data.length;
   for(const e of folders){
    signal.throwIfAborted();const p=join(target,e.name);

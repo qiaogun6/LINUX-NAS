@@ -122,7 +122,7 @@ function renderList(){
   cell(row,'modified',Number.isNaN(when)?'—':dates.format(when));
   cell(row,'kind',kind(item));cell(row,'size',folder?'—':pretty(item.size||0));
   const actions=document.createElement('div');actions.className='actions';actions.append(button('下载',()=>download(p,item)));
-  if(username==='admin')actions.append(button('删除',async()=>{
+  if(username==='nas0')actions.append(button('删除',async()=>{
    if(confirm('删除“'+item.name+'”？')){await api(folder?dirs(p):files(p),{method:'DELETE'});await browse(parent)}
   }));
   cell(row,'',actions);el.append(row);
@@ -163,12 +163,12 @@ async function accounts(){
    button('删除账号',async()=>{if(confirm('删除账号 '+m.username+'？公共文件会保留。')){await api(url,{method:'DELETE',admin:true});await accounts()}})]);
  }
 }
-$('loginForm').onsubmit=handle(async e=>{e.preventDefault();username=$('username').value.trim();credentials=basic(username,$('password').value);tokens.clear();await auth();await browse('/public');$('password').value='';$('desk').hidden=false;$('login').hidden=true;$('identity').textContent=username;$('logout').hidden=false;for(const id of ['private','accounts','backupNav'])$(id).hidden=username!=='admin';$('transferEntry').hidden=false;renderTransferPanel()});
+$('loginForm').onsubmit=handle(async e=>{e.preventDefault();username=$('username').value.trim();credentials=basic(username,$('password').value);tokens.clear();await auth();await browse('/public');$('password').value='';$('desk').hidden=false;$('login').hidden=true;$('identity').textContent=username;$('logout').hidden=false;for(const id of ['private','accounts','backupNav'])$(id).hidden=username!=='nas0';$('transferEntry').hidden=false;renderTransferPanel()});
 $('logout').onclick=()=>{if(!busy||confirm('退出将中断本页传输，继续？'))location.reload()};
 $('public').onclick=handle(()=>browse('/public'));$('private').onclick=handle(()=>browse('/private'));$('accounts').onclick=handle(accounts);
 $('up').onclick=handle(()=>browse(path.slice(0,path.lastIndexOf('/'))));$('reload').onclick=handle(()=>browse());
 $('newDir').onclick=handle(async()=>{const name=await ask('文件夹名称');if(!name)return;await api(dirs(join(path,safeName(name))),{method:'POST'});await browse()});
-$('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='admin')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
+$('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='nas0')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
 const transferLog=[];
 let currentTransfer=null,uploadControl=null,downloadControl=null;
 function renderTransferPanel(){

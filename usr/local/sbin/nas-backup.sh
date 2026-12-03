@@ -1,5 +1,5 @@
 #!/bin/bash
-# NAS 备份：/nas (sda 主盘) -> /mnt/backup (sdc 备份盘)
+# NAS 备份：/nas -> /mnt/backup；具体物理设备由系统挂载配置决定。
 set -uo pipefail
 SRC="/nas/"
 DST="/mnt/backup/current/"
