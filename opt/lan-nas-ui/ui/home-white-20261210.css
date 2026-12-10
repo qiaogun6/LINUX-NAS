@@ -1,0 +1,12 @@
+/* 仅登录后的工作区使用清晰的白色背景；登录页保留单独背景。 */
+body:not(:has(#desk[hidden])){background:#fff}
+body:not(:has(#desk[hidden]))::before,body:not(:has(#desk[hidden]))::after{content:none}
+body:not(:has(#desk[hidden])) #desk{background:#fff;border-color:#d7e3eb;backdrop-filter:none;box-shadow:0 12px 35px #183b4f12}
+body:not(:has(#desk[hidden])) aside{background:#f6f9fb;border-right:1px solid #d7e3eb}
+body:not(:has(#desk[hidden])) .workspace,body:not(:has(#desk[hidden])) table{background:#fff}
+body:not(:has(#desk[hidden])) th{background:#eef4f7;color:#26495e}
+body:not(:has(#desk[hidden])) td{color:#193a50;border-bottom-color:#e0e9ee}
+body:not(:has(#desk[hidden])) .row:hover{background:#eaf4f9}
+body:not(:has(#desk[hidden])) .row.selected{background:#d6eaf7}
+body:not(:has(#desk[hidden])) .backup-summary,body:not(:has(#desk[hidden])) .online-card,body:not(:has(#desk[hidden])) #transfer{background:#f6fafc;border-color:#d7e3eb}
+body:not(:has(#desk[hidden])) #crumb,body:not(:has(#desk[hidden])) #toolbar button:not(.primary),body:not(:has(#desk[hidden])) .address input{background:#fff;border-color:#c7d8e7}
