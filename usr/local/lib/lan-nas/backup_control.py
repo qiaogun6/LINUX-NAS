@@ -91,6 +91,22 @@ BACKUP_TARGETS = {
     'delete': ('/backup/current', Path('/mnt/backup/current')),
 }
 
+def recycle_dates(path='/backup/versions'):
+    virtual='/backup/versions'
+    if not isinstance(path,str) or not (path==virtual or path.startswith(virtual+'/')):raise ValueError('路径无效。')
+    relative=path[len(virtual):].strip('/')
+    if relative and any(p in ('','.','..') for p in relative.split('/')):raise ValueError('路径无效。')
+    try:metadata=json.loads(RECYCLE.read_text(encoding='utf-8'))
+    except FileNotFoundError:metadata={}
+    if not isinstance(metadata,dict):raise ValueError('回收站时间信息不可读。')
+    prefix=relative+'/' if relative else '';result={}
+    for key,stamp in metadata.items():
+        if not key.startswith(prefix):continue
+        child=prefix+key[len(prefix):].split('/')[0]
+        try:result[child]=max(result.get(child,0),int(stamp))
+        except (TypeError,ValueError):continue
+    return result
+
 def prune_recycle(relative):
     try: metadata = json.loads(RECYCLE.read_text(encoding='utf-8'))
     except (OSError,ValueError): metadata = {}
@@ -100,16 +116,23 @@ def prune_recycle(relative):
 
 def remove_entry(op, path):
     virtual, root = BACKUP_TARGETS[op]
-    if not isinstance(path,str) or not path.startswith(virtual):
+    if not isinstance(path,str) or not path.startswith(virtual+'/'):
         raise ValueError('路径无效。')
     relative = path[len(virtual):].lstrip('/')
     if not relative or any(part in ('','.','..') for part in relative.split('/')):
         raise ValueError('路径无效。')
+    if not mounted(): raise ValueError('数据盘或备份盘未挂载。')
+    if snapshot()['running']: raise ValueError('备份正在运行，请完成后再删除。')
     base = root.resolve()
-    target = (base / relative).resolve()
+    raw=base/relative
+    # Never follow a symlink when deleting an entry.
+    target=raw.parent.resolve()/raw.name
     if target != base and base not in target.parents:
         raise ValueError('路径无效。')
-    if target.is_dir():
+    before=os.statvfs(root).f_bavail*os.statvfs(root).f_frsize
+    if target.is_symlink():
+        target.unlink()
+    elif target.is_dir():
         shutil.rmtree(target)
     elif target.exists():
         target.unlink()
@@ -117,26 +140,31 @@ def remove_entry(op, path):
         raise ValueError('找不到目标。')
     if op == 'cleanup':
         prune_recycle(relative)
-    return {'deleted': relative}
+    os.sync()
+    after=os.statvfs(root).f_bavail*os.statvfs(root).f_frsize
+    return {'deleted':relative,'released':max(0,after-before),'free':after}
 
 def invoke(request):
     op=request.get('op')
     if op=='status': return snapshot()
     if op=='usage': return backup_usage()
+    if op=='recycle-meta': return recycle_dates(request.get('path','/backup/versions'))
     with (STATE/'control.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+        try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError: raise ValueError('已有控制操作正在进行，请稍后再试。')
         if op=='run':
             if not mounted():raise ValueError('数据盘或备份盘未挂载。')
             if not snapshot()['running']:system('start','--no-block',JOB)
         elif op=='schedule':schedule(request.get('enabled'),request.get('time'))
-        elif op in ('cleanup','delete'):remove_entry(op,request.get('path',''))
+        elif op in ('cleanup','delete'):
+            result=remove_entry(op,request.get('path',''));return {**snapshot(),'deletion':result}
         else:raise ValueError('未知操作。')
         return snapshot()
 if __name__=='__main__':
     if sys.argv[1:] in (['--record'],['--seed']):record()
     else:
         try:
-            request=json.loads(sys.stdin.buffer.readline(1025))
+            request=json.loads(sys.stdin.buffer.readline(8193))
             response={'ok':True,'data':invoke(request)}
         except ValueError as exc:response={'ok':False,'error':str(exc)}
         except Exception as exc:

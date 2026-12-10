@@ -16,7 +16,9 @@ mountpoint -q /nas        || { log "ERROR: /nas 未挂载，跳过"; exit 1; }
 mountpoint -q /mnt/backup || { log "ERROR: /mnt/backup 未挂载，跳过"; exit 1; }
 
 mkdir -p "$DST" "$VERBASE" "$PROGDIR"
-/usr/bin/python3 /usr/local/lib/lan-nas/recycle_metadata.py "$SRC" "$DST" "$VERBASE" "$META"
+exec 9>"$PROGDIR/control.lock"
+flock -x 9
+/usr/bin/python3 /usr/local/lib/lan-nas/recycle_metadata.py "$SRC" "$DST" "$VERBASE" "$META" || { log "ERROR: 回收站时间记录失败，备份未开始"; exit 1; }
 
 # 从 rsync 日志剥离时间戳前缀：2026/11/20 16:40:44 [24889] send ...
 strip_log() { sed 's/^[0-9/]* [0-9:]* \[[0-9]*\] //'; }
@@ -24,7 +26,7 @@ strip_log() { sed 's/^[0-9/]* [0-9:]* \[[0-9]*\] //'; }
 # 进度写入：state percent transferred current files_done files_left rate_text
 write_progress() {
   python3 - "$PROG" "$@" <<'PY'
-import json, os, sys, tempfile, time
+import json, os, sys, tempfile, time, re
 out = sys.argv[1]
 state, percent, transferred, current, fdone, fleft, rate = sys.argv[2:9]
 now = int(time.time())
@@ -39,7 +41,7 @@ if state == 'done':
 percent = max(0.0, min(100.0, float(percent)))
 data = {'state': state, 'started': started, 'updated': now, 'elapsed': now - started,
         'percent': round(percent, 1), 'total_bytes': total,
-        'done_bytes': max(0, int(transferred)), 'files_total': ftotal,
+        'done_bytes': max(0, int(float(re.sub(r'[^0-9.]', '', transferred) or 0) * ({'K':1000,'M':1000000,'G':1000000000}.get(re.sub(r'[0-9., ]','',transferred).rstrip('B'),1)))), 'files_total': ftotal,
         'files_done': max(0, int(fdone)), 'files_left': max(0, int(fleft)),
         'current': current[:200], 'rate_text': rate[:40]}
 fd, tmp = tempfile.mkstemp(prefix='.pg-', dir=os.path.dirname(out) or '.')
@@ -51,7 +53,7 @@ PY
 
 seed_progress() {
   python3 - "$PROG" "$1" "$2" <<'PY'
-import json, os, sys, tempfile, time
+import json, os, sys, tempfile, time, re
 out, total, ftotal = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 now = int(time.time())
 data = {'state': 'running', 'started': now, 'updated': now, 'elapsed': 0,
@@ -120,7 +122,7 @@ XFER=${XFER:-0}
 FDONE=$(strip_log < "$RLOG" 2>/dev/null | grep -c '^send \|^recv ')
 
 NOW=$(date +%s)
-/usr/bin/python3 /usr/local/lib/lan-nas/recycle_cleanup.py "$VERBASE" "$META" "$NOW"
+/usr/bin/python3 /usr/local/lib/lan-nas/recycle_cleanup.py "$VERBASE" "$META" "$NOW" || { log "ERROR: 旧副本已同步，但回收站清理失败"; rc=1; }
 find "$VERBASE" -mindepth 1 -type d -empty -delete 2>/dev/null || true
 
 if [ $rc -eq 0 ]; then

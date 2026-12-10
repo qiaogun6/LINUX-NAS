@@ -1,0 +1,45 @@
+:root{--wallpaper-top:78px;--teal:#226c9a;--line:#c7d8e7;color:#193951;background:#192d42}
+body{min-height:100vh;background:#243a50;isolation:isolate}
+body::before,body::after{content:'';position:fixed;pointer-events:none;z-index:-1}
+body::before{inset:-30px;background:linear-gradient(#182c4c66,#182c4c88),url('/ui/background.jpg') center 30%/cover no-repeat;filter:blur(24px)}
+/* Cap the scale at ultrawide ratios: the complete head stays inside the
+   visible focal area. Side extensions use the softly blurred same image. */
+body::after{inset:var(--wallpaper-top) 0 0;background:url('/ui/background.jpg') center top/min(100vw, calc((100svh - var(--wallpaper-top)) * 1.7)) auto no-repeat;opacity:.94}
+
+header{padding:10px 22px;gap:14px;background:#112b43d9;backdrop-filter:blur(18px);min-height:78px}
+.brand{flex:none;margin-right:4px;font-size:17px;white-space:nowrap}.brand-symbol{border-color:#8dcee9}
+#identity{font-weight:700;white-space:nowrap}#logout{background:#ffffff12;border-color:#ffffff40;color:white}
+#systemStats{position:static;display:flex;align-items:center;gap:10px;flex:1;min-width:0;margin:0;padding:0;background:none;border:0;color:white;overflow:hidden}
+.system-stats-head{display:none}#systemStatsGrid{display:flex;gap:14px;overflow-x:auto;align-items:center;scrollbar-width:thin;padding:4px 0}
+.system-stat{display:flex;flex-direction:column;gap:0;min-width:max-content;background:none!important;border:0!important;padding:0!important;font-size:11px}
+.system-stat small{font-size:10px;color:#bfd6e6}.system-stat strong{font-size:11px;color:#f4faff}.system-stat em{font-size:9px;color:#b7d0e2;font-style:normal}
+main{max-width:none;padding:0 20px;margin:20px auto}#desk{grid-template-columns:220px minmax(0,1fr);min-height:calc(100vh - 128px);background:#f9fcffbd;border-color:#ffffff80;box-shadow:0 18px 65px #07182e55;backdrop-filter:blur(2px)}
+aside{padding:18px 12px;background:#f4faffb8}.sidebar-summary{border-bottom:1px solid var(--line);margin-bottom:16px;padding:2px 8px 18px}.sidebar-summary .heading{display:block;margin:0}.sidebar-summary .heading>div{display:grid;gap:8px}.sidebar-summary .capacity{width:auto;text-align:left;margin-top:12px}#capacityLabel{font-size:16px}#usedSpace{font-size:12px;line-height:1.8}#freeSpace{font-size:18px}#overallTraffic{display:grid;gap:5px;margin:14px 0 0;padding:10px 0 0;background:none;border-top:1px solid var(--line);font-size:12px}
+nav{gap:5px}nav button{min-height:44px;width:100%;border-radius:8px;gap:10px}nav button[aria-current=true]{background:#d7eaf8;color:#194d73;box-shadow:inset 3px 0 #277cae}nav button>span:first-child{min-width:20px}nav small{display:none}
+#files,#users,#backups,#taskCenter,#audit{padding:22px}.file-title{margin:0 0 18px}.file-title h1{font-size:22px}#toolbar{gap:7px}.tools button{font-size:13px}#selectionCount{font-size:12px;color:#5b7488;margin-left:4px}
+table{background:#ffffff65}th{background:#e7f0f7}#files th:first-child{width:34px}#files th:nth-child(2){width:36%}#files th.modified{width:18%}#files th.kind{width:11%}#files th.size{width:11%}.select-col{width:34px;text-align:center}.select-col input{padding:0;accent-color:var(--teal);width:16px;height:16px;margin:0;cursor:pointer}#files .actions{gap:4px}.row:hover{background:#dfedf8}.row.selected{background:#d5e8f6}
+#notice:not(:empty){background:#fff7eaf5;border:1px solid #e3c596;border-radius:8px;padding:12px 16px;position:sticky;bottom:14px;z-index:10;box-shadow:0 4px 24px #112e4130}#notice:empty{display:none}#login{background:#f8fcfff0;box-shadow:0 20px 80px #10243970}
+.audit-pages{gap:12px;flex-wrap:wrap}.audit-pages select{font:inherit;padding:5px;border:1px solid var(--line);border-radius:5px}#backupPath{display:flex;flex-wrap:wrap;gap:4px}
+@media(min-width:1600px){#systemStatsGrid{justify-content:center;gap:22px}#systemStats{justify-content:center}}
+@media(max-width:1000px){header{flex-wrap:wrap}#systemStats{order:4;flex-basis:100%}#identity{margin-left:auto}#desk{grid-template-columns:190px minmax(0,1fr)}#files,#users,#backups,#taskCenter,#audit{padding:16px}#files th.kind,#files td.kind{display:none}}
+@media(max-width:650px){main{padding:0 8px;margin:8px auto}header{padding:10px 12px}#desk{display:block}aside{padding:12px}.sidebar-summary{padding:0 4px 12px;margin-bottom:10px}.sidebar-summary .heading{display:flex;gap:16px}.sidebar-summary .capacity{margin:0}#overallTraffic{display:flex;gap:18px;margin-top:8px;padding-top:8px}nav{display:grid;grid-template-columns:1fr 1fr}nav button{min-height:36px;padding:8px}.file-title{margin-bottom:12px}#files th.modified,#files td.modified{display:none}#files th:nth-child(2){width:48%}.statusbar{flex-wrap:wrap}#files .actions button{font-size:11px}.brand{font-size:15px}}
+
+/* Text remains on a light surface while the portrait stays visible beneath. */
+#desk{backdrop-filter:blur(2px)}
+#login{backdrop-filter:blur(3px)}
+@media(min-width:1001px){#login{margin-left:clamp(24px,7vw,150px);margin-right:0}body:has(#desk[hidden])::after{background-position:calc(50% + 14vw) top}}
+
+/* 移动仅增加目的地弹窗，不挤占现有文件区。 */
+#moveDialog{width:min(600px,94vw);max-width:600px;max-height:90svh;overflow:auto;padding:22px}
+#moveDialog::backdrop{background:#102b3870}
+#moveTitle{font-size:19px;margin:0;overflow-wrap:anywhere}#moveSource{font-size:12px;color:#587083;overflow-wrap:anywhere}
+#moveRoots,.move-address,#moveCrumb{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
+#moveCrumb button{border:0;background:transparent;padding:3px;color:var(--teal)}
+#movePathForm>div,#moveCreateForm>div{display:flex;gap:6px}#movePathForm input,#moveCreateForm input{flex:1;margin:0}
+#moveDialog label{margin:8px 0 4px;font-size:13px}
+#moveFolders{border:1px solid var(--line);border-radius:8px;min-height:110px;max-height:240px;overflow:auto;padding:6px;margin:12px 0}
+#moveFolders .move-folder{display:block;width:100%;border:0;text-align:left;background:transparent;padding:9px;overflow-wrap:anywhere}
+#moveFolders .move-folder:hover{background:#e3f0f8}#moveFolders p{color:#607689;font-size:13px;padding:8px}
+#moveStatus{font-size:13px;min-height:24px;color:#426477;overflow-wrap:anywhere}
+#files th:nth-child(2){width:32%}#files th.modified{width:17%}#files th.kind{width:10%}#files th.size{width:10%}
+@media(max-width:650px){#moveDialog{padding:14px}#files th:nth-child(2){width:44%}#files .actions{display:grid;grid-template-columns:1fr 1fr}}

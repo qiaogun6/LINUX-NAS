@@ -1,0 +1,7 @@
+/* 登录页横屏扩图；工作区继续使用原图与现有布局。 */
+#loginBackdrop{display:none}
+body:has(#desk[hidden])::before,body:has(#desk[hidden])::after{content:none}
+body:has(#desk[hidden]) #loginBackdrop{display:block;position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:linear-gradient(#eaf8ff03,#183d5708),url('./background.webp') 50% 18%/cover no-repeat}
+@media(max-aspect-ratio:4/3){body:has(#desk[hidden]) #loginBackdrop{background-position:center,32% 18%}}
+/* 竖屏将裁切焦点移向人物，保留脸部；图片保持等比缩放。 */
+@media(max-aspect-ratio:1/1){body:has(#desk[hidden]) #loginBackdrop{background-position:center,12% center}}

@@ -1,12 +1,12 @@
 #!/bin/bash
-# 同步修改 nas0-nas10 的密码：系统账户 + SMB + 网页
+# 同步修改 admin / user1-user15 的密码：系统账户 + SMB + 网页
 set -e
 U="$1"; P="$2"
-if ! [[ "$U" =~ ^nas([0-9]|10)$ ]]; then echo "错误: 用户名必须是 nas0 ~ nas10"; exit 1; fi
+if ! [[ "$U" =~ ^(admin|user([1-9]|1[0-5]))$ ]]; then echo "错误: 用户名必须是 admin 或 user1 ~ user15"; exit 1; fi
 if [ -z "$P" ]; then echo "用法: sudo nas-passwd <用户名> <新密码>"; exit 1; fi
 ADMIN_FLAG=""
-[ "$U" = "nas0" ] && ADMIN_FLAG="-a"
+[ "$U" = "admin" ] && ADMIN_FLAG="-a"
 echo "$U:$P" | chpasswd
 printf '%s\n%s\n' "$P" "$P" | smbpasswd -a -s "$U" >/dev/null 2>&1
-/opt/fbq/filebrowser -c /opt/fbq/config.yaml --no-input user set "$U" --password="$P" $ADMIN_FLAG >/dev/null 2>&1 || true
+printf '%s\n' "$P" | /usr/bin/python3 /usr/local/lib/lan-nas/update_web_password.py "$U"
 echo "✔ $U 的密码已更新（系统 / SMB / 网页 三处同步）"

@@ -5,7 +5,7 @@ const auditDates=new Intl.DateTimeFormat('zh-CN',{
 });
 const auditLabels={login:'登录',upload:'上传',download:'下载'};
 let auditTicket=0,auditPage=0,auditCursors=[null],auditNext=null;
-let onlineTicket=0,onlineTimer=null;
+let onlineTicket=0,onlineTimer=null,onlinePending=false;
 
 async function readAudit(params){
  const url='/nas-space?'+params;
@@ -45,7 +45,7 @@ function renderOnline(data){
    const text=label+(item.path?' · '+item.path:'');
    const span=document.createElement('span');span.textContent=text;span.title=text;return span;
   }):document.createTextNode('空闲');
-  cell(row,'online-task',task);
+  const taskCell=cell(row,'online-task','');taskCell.replaceChildren(...(Array.isArray(task)?task:[task]));
   const speed=transfers.reduce((sum,item)=>sum+(Number(item.speed)||0),0);
   cell(row,'audit-speed',speed?pretty(speed)+'/s':'—');
   cell(row,'',((entry.source||'网页')+(entry.remote_address?' · '+entry.remote_address:'')));
@@ -56,11 +56,13 @@ function renderOnline(data){
 }
 
 async function loadOnline(){
- if(username!=='nas0'||$('audit').hidden)return;
+ if(!isAdmin||$('audit').hidden||onlinePending||document.hidden)return;
+ onlinePending=true;
  const ticket=++onlineTicket;
- $('onlineState').textContent='正在读取在线状态…';
+ if(!$('onlineRows').children.length)$('onlineState').textContent='正在读取在线状态…';
  try{const data=await readOnline();if(ticket===onlineTicket&&!$('audit').hidden)renderOnline(data)}
  catch(error){if(ticket===onlineTicket&&!$('audit').hidden)$('onlineState').textContent=error.message}
+ finally{onlinePending=false}
 }
 
 function renderAudit(data){
@@ -74,9 +76,9 @@ function renderAudit(data){
   cell(row,'audit-time',auditDates.format(new Date(entry.at*1000)));
   cell(row,'',entry.account);
   const label=entry.kind==='login'&&entry.interactive===0?'认证续期':auditLabels[entry.kind];
-  const action=cell(row,'',label);
+  const action=cell(row,'',label+(entry.source==='batch'?' · '+entry.state:''));
   if(entry.kind==='login'&&entry.interactive===1)action.title='网页登录';
-  const file=cell(row,'audit-file',entry.path.split('/').pop()||'—');
+  const file=cell(row,'audit-file',(entry.path.split('/').pop()||'—')+(entry.source==='batch'?'（'+entry.items+' 项）':''));
   if(entry.path)file.title=entry.path;
   const size=cell(row,'size',entry.bytes===null?'—':pretty(entry.bytes));
   if(entry.bytes!==null)size.title=entry.bytes.toLocaleString('zh-CN')+' 字节';
@@ -86,20 +88,21 @@ function renderAudit(data){
   rows.append(row);
  }
  $('auditState').textContent=data.records.length?'':'暂无符合条件的记录';
- auditNext=data.next;
+ auditPage=data.page-1;auditNext=data.page<data.pages;
+ $('auditPageNumber').textContent='第 '+data.page+' / '+data.pages+' 页 · 共 '+data.total+' 条';
  $('auditPrev').disabled=auditPage===0;
  $('auditNext').disabled=!auditNext;
 }
 
 async function loadAudit(){
- if(username!=='nas0')return;
+ if(!isAdmin)return;
  const ticket=++auditTicket;
  $('auditPageNumber').textContent='第 '+(auditPage+1)+' 页';
- const params=new URLSearchParams({audit:'1'});
+ const params=new URLSearchParams({audit:'1',page:String(auditPage+1),limit:$('auditPageSize').value});
  const account=$('auditAccount').value,kind=$('auditKind').value,before=auditCursors[auditPage];
  if(account)params.set('account',account);
  if(kind)params.set('kind',kind);
- if(before)params.set('before',before);
+ 
  $('auditState').textContent='正在读取操作记录…';
  $('auditPrev').disabled=true;$('auditNext').disabled=true;
  try{
@@ -118,13 +121,14 @@ function resetAudit(){
 }
 
 $('auditNav').onclick=()=>{
- if(username!=='nas0')return;
+ if(!isAdmin)return;
  ++page;showWorkspace('audit','auditNav');
  $('auditTitle').focus({preventScroll:true});
  resetAudit();loadOnline();clearInterval(onlineTimer);onlineTimer=setInterval(loadOnline,5000);
 };
 $('auditAccount').onchange=resetAudit;
 $('auditKind').onchange=resetAudit;
+$('auditPageSize').onchange=resetAudit;
 $('auditReload').onclick=resetAudit;
 $('onlineReload').onclick=loadOnline;
 $('auditPrev').onclick=()=>{if(auditPage>0){auditPage--;loadAudit()}};

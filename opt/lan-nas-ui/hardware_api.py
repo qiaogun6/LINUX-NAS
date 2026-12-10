@@ -4,6 +4,10 @@ import subprocess
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+telemetry_lock=__import__('threading').Lock()
+telemetry_cache=None
+telemetry_at=0
+
 last_cpu = None
 cpu_lock = __import__('threading').Lock()
 disk_cache = None
@@ -115,12 +119,20 @@ def filesystems():
             pass
     return result
 
+def telemetry():
+    global telemetry_cache,telemetry_at
+    with telemetry_lock:
+        if telemetry_cache is None or time.monotonic()-telemetry_at>=1:
+            telemetry_cache={'cpu':cpu_usage(),'memory':memory_usage(),'temperatures':sensors(),'disks':disks(),'filesystems':filesystems()}
+            telemetry_at=time.monotonic()
+        return telemetry_cache
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != '/nas-hardware':
             self.send_error(404)
             return
-        body = json.dumps({'cpu': cpu_usage(), 'memory': memory_usage(), 'temperatures': sensors(), 'disks': disks(), 'filesystems': filesystems()}, ensure_ascii=False).encode()
+        body = json.dumps(telemetry(), ensure_ascii=False).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
@@ -130,4 +142,5 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-ThreadingHTTPServer(('127.0.0.1', 9082), Handler).serve_forever()
+if __name__=='__main__':
+    ThreadingHTTPServer(('127.0.0.1', 9082), Handler).serve_forever()

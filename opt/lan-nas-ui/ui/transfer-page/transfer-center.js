@@ -16,7 +16,7 @@ function saveRecords(){
 }
 async function retryUploadRecord(record){
  if(busy)throw Error('请等待当前传输完成');
- const input=$('fileInput');
+ const input=document.createElement('input');input.type='file';input.multiple=true;
  const entries=await new Promise(resolve=>{
   input.value='';
   input.onchange=()=>{const next=Array.from(input.files,file=>({file,name:file.webkitRelativePath||file.name}));input.value='';resolve(next)};
@@ -152,12 +152,17 @@ function progress(title,done,total,count,items){
  else $('meter').removeAttribute('value');
  $('detail').textContent=pretty(done)+' / '+pretty(total)+' · '+count+' / '+items+' 个文件';
 }
+async function recordTransfer(task,action){
+ const response=await fetch('/nas-space?transfer=1',{method:'POST',headers:{Authorization:await auth(),'Content-Type':'application/json'},body:JSON.stringify({action,task_id:task.id,kind:task.kind==='上传'?'upload':'download',name:task.name,state:task.state,bytes:task.done,seconds:Math.max(0,(Date.now()-task.time)/1000),items:task.items})});
+ if(!response.ok)throw Error('传输记录保存失败（'+response.status+'）');
+}
 async function transfer(kind,name,fn){
  if(busy)throw Error('请等待当前传输完成');
  const finishTimer=startTask(kind,name);
  const control=taskControl=createTransferControl();
  window.onbeforeunload=e=>{e.preventDefault();e.returnValue=''};
  try{
+  await recordTransfer(activeTask,'start');
   await fn(control);control.signal.throwIfAborted();
   activeTask.state=activeTask.errors.length?'部分失败':'已完成';
   if(activeTask.errors.length){
@@ -168,7 +173,7 @@ async function transfer(kind,name,fn){
   activeTask.state=err.name==='AbortError'?'已取消':'已中断';activeTask.reason=err.message;
   $('task').textContent=activeTask.state;throw err;
  }finally{
-  finishTimer();taskControl=null;$('transfer').hidden=true;
+  finishTimer();try{await recordTransfer(activeTask,'finish')}catch(error){msg(error.message+'，本页保留了本地记录')}taskControl=null;$('transfer').hidden=true;
   $('taskNav').textContent='传输任务';busy=false;activeTask=null;window.onbeforeunload=null;saveRecords();
   taskHistory();
  }

@@ -1,0 +1,13 @@
+/* 相对上一版总宽度增加10%，左右对称扩展；常规高度由440增至660px。 */
+body:has(#desk[hidden]) main{grid-template-columns:minmax(0,46fr) minmax(0,40fr) minmax(0,14fr);padding:24px 0}
+body:has(#desk[hidden]) #login{grid-column:2;position:relative;left:max(-2vw,-45px);display:flex;flex-direction:column;justify-content:center;justify-self:start;width:110%;max-width:990px;min-height:min(660px,calc(100svh - 168px));padding:36px clamp(26px,3vw,64px);margin:0}
+body:has(#desk[hidden]) #login>.login-symbol,body:has(#desk[hidden]) #login>h1,body:has(#desk[hidden]) #login>form{width:100%;max-width:520px;margin-left:auto;margin-right:auto}
+body:has(#desk[hidden]) #login .login-symbol{font-size:29px}
+body:has(#desk[hidden]) #login h1{font-size:28px;margin-bottom:14px}
+body:has(#desk[hidden]) #login label{font-size:15px;margin:17px 0}
+body:has(#desk[hidden]) #login input{font-size:16px;padding:11px 12px}
+body:has(#desk[hidden]) #login .primary{font-size:16px;padding:11px 14px}
+/* 窄屏和低矮窗口优先保证完整可操作，避免遮挡顶栏或溢出。 */
+@media(max-width:900px),(max-aspect-ratio:1/1){body:has(#desk[hidden]) main{grid-template-columns:minmax(0,1fr);padding:24px}body:has(#desk[hidden]) #login{grid-column:1;position:static;left:auto;justify-self:center;width:min(440px,100%);min-height:0;padding:30px 32px}}
+@media(max-width:420px){body:has(#desk[hidden]) main{padding:18px}body:has(#desk[hidden]) #login{padding:26px 24px}body:has(#desk[hidden]) #login h1{font-size:26px}}
+@media(max-height:600px){body:has(#desk[hidden]) main{padding-top:90px;padding-bottom:24px;align-items:start}body:has(#desk[hidden]) #login{min-height:0}}

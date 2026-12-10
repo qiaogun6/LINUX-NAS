@@ -77,7 +77,7 @@ async function listBackup(target=backupPath,record=true){
  if(recycle){try{recycleMeta=await backupCall('recycle-meta')}catch{recycleMeta={}}}
  const crumb=$('backupPath');crumb.replaceChildren();
  const labels=parts.map((part,index)=>index===0?rootNames[part]:part);
- labels.forEach((label,index)=>{if(index){const sep=document.createElement('span');sep.textContent=' / ';crumb.append(sep)}const buttonNode=document.createElement('button');buttonNode.textContent=label;buttonNode.onclick=handle(()=>listBackup('/'+parts.slice(0,index+1).join('/')));crumb.append(buttonNode)});
+ labels.forEach((label,index)=>{if(index){const sep=document.createElement('span');sep.textContent=' / ';crumb.append(sep)}const buttonNode=document.createElement('button');buttonNode.textContent=label;buttonNode.onclick=handle(()=>listBackup('/backup/'+parts.slice(0,index+1).join('/')));crumb.append(buttonNode)});
  $('backupUp').disabled=parts.length<=1;
  $('backupBack').disabled=backupHistoryIndex<=0;$('backupForward').disabled=backupHistoryIndex>=backupLocations.length-1;
  $('publicBackup').setAttribute('aria-pressed',String(target.startsWith('/backup/current/public')));
@@ -95,8 +95,8 @@ async function listBackup(target=backupPath,record=true){
    const actions=document.createElement('div');actions.className='actions';
    if(!folder&&previewKind(item))actions.append(button('预览',()=>openPreview(p,item)));
    actions.append(button('下载',()=>download(p,item)));
-   if(recycle)actions.append(button('清理',async()=>{if(confirm('清理回收站中的“'+item.name+'”？')){await backupCall('cleanup',{path:p});await Promise.all([listBackup(target),refreshBackupUsage()])}}));
-   else actions.append(button('删除',async()=>{if(confirm('从备份硬盘删除“'+item.name+'”？')){await backupCall('delete',{path:p});await Promise.all([listBackup(target),refreshBackupUsage()])}}));
+   if(recycle)actions.append(button('清理',async()=>{if(confirm('清理回收站中的“'+item.name+'”？')){await backupCall('cleanup',{path:p});await Promise.all([listBackup(target),refreshBackupUsage(),refreshBackupStatus()]);msg('删除已完成，硬盘可用空间已刷新。若文件与其他副本为硬链接，需所有引用删除后才会释放数据块。')}}));
+   else actions.append(button('删除',async()=>{if(confirm('从备份硬盘删除“'+item.name+'”？')){await backupCall('delete',{path:p});await Promise.all([listBackup(target),refreshBackupUsage(),refreshBackupStatus()]);msg('删除已完成，硬盘可用空间已刷新。若文件与其他副本为硬链接，需所有引用删除后才会释放数据块。')}}));
    cell(tr,'',actions);
    table.append(tr);
   }

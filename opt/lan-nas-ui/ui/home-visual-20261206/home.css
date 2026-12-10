@@ -1,0 +1,15 @@
+/* 主页图按文件区居中、完整显示；登录页继续使用已确认的独立布局。 */
+body:not(:has(#desk[hidden])){--home-side:220px;--home-margin:20px;--home-top-margin:20px}
+body:not(:has(#desk[hidden]))::before{background:linear-gradient(#193b5626,#16314933),url('./background.webp') center/cover no-repeat;filter:blur(24px);opacity:1}
+body:not(:has(#desk[hidden]))::after{inset:calc(var(--wallpaper-top) + var(--home-top-margin)) var(--home-margin) var(--home-margin) calc(var(--home-margin) + var(--home-side));background:url('./background.webp') center/contain no-repeat;opacity:1}
+body:not(:has(#desk[hidden])) #desk{background:linear-gradient(135deg,#f9fcff5c,#edf6ff3d);backdrop-filter:blur(1px) saturate(110%)}
+body:not(:has(#desk[hidden])) aside{background:linear-gradient(160deg,#f7fcff52,#eff7ff2e)}
+body:not(:has(#desk[hidden])) .workspace{background:#f7fbff04}
+/* 表格保留薄的浅色底，避免深色服饰影响文字辨识。 */
+body:not(:has(#desk[hidden])) table{background:#ffffff30}
+body:not(:has(#desk[hidden])) th{background:#edf7ff85;color:#26495e}
+body:not(:has(#desk[hidden])) td{color:#193a50;border-bottom-color:#ffffff73}
+body:not(:has(#desk[hidden])) #selectionCount,body:not(:has(#desk[hidden])) .statusbar{color:#36556b}
+body:not(:has(#desk[hidden])) .backup-summary,body:not(:has(#desk[hidden])) .online-card,body:not(:has(#desk[hidden])) #transfer{background:#f0f9ff73}
+@media(max-width:1000px){body:not(:has(#desk[hidden])){--home-side:190px}}
+@media(max-width:650px){body:not(:has(#desk[hidden])){--home-side:0px;--home-margin:8px;--home-top-margin:8px}}

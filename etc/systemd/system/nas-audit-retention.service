@@ -1,0 +1,7 @@
+[Unit]
+Description=Trim old NAS operation records
+After=nas-audit.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /usr/local/lib/lan-nas/audit_retention.py

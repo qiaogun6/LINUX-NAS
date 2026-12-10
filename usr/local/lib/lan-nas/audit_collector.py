@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS events (
     bytes INTEGER,
     ip TEXT NOT NULL,
     seconds REAL,
+    task_id TEXT,
     interactive INTEGER
 );
 CREATE INDEX IF NOT EXISTS event_actor ON events(account,id);
@@ -124,7 +125,8 @@ def match_timing(db, event):
         (kind,ip,path,start,end+.18,minimum,maximum),
     ).fetchall()
     if len(matches)==1:
-        db.execute("UPDATE events SET seconds=? WHERE id=? AND seconds IS NULL",(duration,matches[0][0]))
+        task=query.get('nas_task',[''])[0]
+        db.execute("UPDATE events SET seconds=COALESCE(seconds,?),task_id=? WHERE id=?",(duration,task[:80] or None,matches[0][0]))
     return True
 
 
@@ -172,6 +174,8 @@ def main():
         if db.execute('PRAGMA auto_vacuum').fetchone()[0] != 2:
             db.execute('VACUUM')
         db.executescript(SCHEMA)
+        if 'task_id' not in [r[1] for r in db.execute('PRAGMA table_info(events)')]:
+            db.execute('ALTER TABLE events ADD COLUMN task_id TEXT')
         with db:
             enforce_cap(db)
         current = db.execute('SELECT cursor FROM position WHERE id=1').fetchone()

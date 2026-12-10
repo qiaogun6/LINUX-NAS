@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const apiRoot = '/api/v2';
+let isAdmin=false;
 let credentials = '', username = '', path = '/public', busy = false, page = 0;
 const tokens = new Map();
 let sessionId = '', sessionTimer = null, sessionRequestBusy = false;
@@ -72,6 +73,7 @@ window.addEventListener('pagehide',()=>{
 });
 document.addEventListener('visibilitychange',()=>{if(sessionId)heartbeatSession()});
 async function api(endpoint,{method='GET',body,admin=false,signal,extraHeaders={},renew=true}={}){
+  if(typeof activeTask!=='undefined'&&activeTask&&endpoint.startsWith('/user/files?'))endpoint+='&nas_task='+enc(activeTask.id);
   const headers={...extraHeaders,Authorization:await auth(admin)};
   if(body!==undefined) headers['Content-Type']='application/json';
   const r=await fetch(apiRoot+endpoint,{method,headers,signal,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
@@ -101,6 +103,7 @@ function ask(label,secret=false){
  const fallback=()=>Promise.resolve(window.prompt(label,''));
  const d=$('editor');
  if(!d||typeof d.showModal!=='function')return fallback();
+ $('editorCancel').onclick=()=>d.close('cancel');
  $('fieldLabel').textContent=label;$('field').type=secret?'password':'text';$('field').value='';
  return new Promise(resolve=>{
   d.returnValue='';
@@ -125,7 +128,7 @@ function displayCapacity(){
  }
  const info=capacity['/'+path.split('/')[1]];
  $('freeSpace').textContent=info?formatFree(info.free)+' 可用':'容量暂不可用';
- $('usedSpace').textContent=info?'已用 '+pretty(info.used)+' · 配额 '+formatFree(info.total):'';
+ $('usedSpace').textContent=info?'已用 '+pretty(info.used)+(info.limited===false?' · 容量 ':' · 配额 ')+formatFree(info.total):'';
  $('spaceMeter').hidden=!info;
  if(info){
   $('spaceMeter').value=Math.min(100,100*info.used/info.total);
@@ -288,28 +291,29 @@ function renderList(){
   const touchDevice=window.matchMedia?.('(pointer: coarse)').matches;
   row.onclick=handle(async e=>{
    el.querySelector('.selected')?.classList.remove('selected');row.classList.add('selected');
-   if(e.target.closest('button')||!touchDevice)return;
+   if(e.target.closest('button,input')||!touchDevice)return;
    if(folder)await browse(p);else if(viewable)await openPreview(p,item);else await download(p,item);
   });
   row.ondblclick=handle(async e=>{
-   if(e.target.closest('button'))return;
+   if(e.target.closest('button,input'))return;
    if(folder)await browse(p);
    else if(viewable)await openPreview(p,item);
    else await download(p,item);
   });
+  const check=document.createElement('input');check.type='checkbox';check.checked=selectedPaths.has(p);check.setAttribute('aria-label','选择 '+item.name);check.onchange=()=>{if(check.checked)selectedPaths.add(p);else selectedPaths.delete(p);updateSelection()};cell(row,'select-col',check);
   cell(row,'name',folder?button(item.name,()=>browse(p),'folder'):item.name);
   const when=Date.parse(item.last_modified);
   cell(row,'modified',Number.isNaN(when)?'—':dates.format(when));
   cell(row,'kind',kind(item));sizeCell(row,item);
   const actions=document.createElement('div');actions.className='actions';
   if(viewable)actions.append(button('预览',()=>openPreview(p,item)));
-  if(folder)actions.append(button('压缩下载',()=>downloadArchive(p,item)));
-  actions.append(button('下载',()=>download(p,item)));
-  if(username==='nas0')actions.append(button('删除',async()=>{
+  if(isAdmin)actions.append(button('重命名',async()=>{const name=await ask('新名称');if(name===null)return;await api('/user/file-actions/move?path='+enc(p)+'&target='+enc(join(parent,safeName(name))),{method:'POST'});folderSizeCache.clear();await browse(parent)}));
+  if(isAdmin)actions.append(button('删除',async()=>{
    if(confirm('删除“'+item.name+'”？')){if(folder){msg('正在逐层删除 '+item.name+'…');await deleteDirectoryTree(p)}else await api(files(p),{method:'DELETE'});folderSizeCache.clear();await browse(parent)}
   }));
   cell(row,'',actions);el.append(row);
  }
+ updateSelection();
  $('count').textContent=needle?filtered.length+' / '+entries.length+' 项':entries.length+' 项';
  $('empty').hidden=filtered.length>0;$('empty').textContent=needle?'没有匹配的项目':'此文件夹为空';
 }
@@ -341,8 +345,10 @@ async function browse(target=path,at=null){
  else if(locations[historyIndex]!==target){
   locations.splice(historyIndex+1);locations.push(target);historyIndex=locations.length-1;
  }
+ if(target!==path)selectedPaths.clear();
  path=target;entries=data;
- const key=path.split('/')[1];$('volume').textContent=spaces[key];
+ for(const p of selectedPaths)if(!entries.some(e=>join(path,e.name)===p))selectedPaths.delete(p);
+ const key=path.split('/')[1];$('volume').textContent=spaces[key];$('capacityLabel').textContent=spaces[key];
  showWorkspace('files',key);
  $('overallTraffic').hidden=key!=='public';
  refreshTraffic();
@@ -363,7 +369,7 @@ async function accounts(){
  const members=[];for(let offset=0;;offset+=100){const group=await(await api('/users?limit=100&offset='+offset,{admin:true})).json();members.push(...group);if(group.length<100)break}
  if(ticket!==page)return;showWorkspace('users','accounts');
  const el=$('members');el.replaceChildren();
- for(const m of members.sort((a,b)=>a.username.localeCompare(b.username,undefined,{numeric:true}))){
+ for(const m of members.filter(m=>m.username!=='admin').sort((a,b)=>a.username.localeCompare(b.username,undefined,{numeric:true}))){
   const url='/users/'+enc(m.username);
   const passwordState=m.has_password===false?'未设置':'已设置';
   const changed=m.last_password_change?dates.format(new Date(m.last_password_change)):'修改时间不可用';
@@ -386,18 +392,19 @@ $('loginForm').onsubmit=async event=>{
     credentials=basic(username,password.value);
     tokens.clear();
     await auth(false,true);
+    isAdmin=false;try{await auth(true);isAdmin=true}catch{}
     await acquireSession();
     try{await browse('/public')}catch(error){await releaseSession();throw error}
     password.value='';
     $('identity').textContent=username;
-    for(const id of ['private','accounts','backupNav','auditNav'])$(id).hidden=username!=='nas0';
+    for(const id of ['private','accounts','backupNav','auditNav'])$(id).hidden=!isAdmin;
     // The administrator uses /admin/changepwd, while ordinary accounts use
     // /user/changepwd. Keep this control visible for both account types.
     $('changePassword').hidden=false;
     $('systemStats').hidden=false;
     $('login').hidden=true;
     $('desk').hidden=false;
-    $('logout').hidden=false;
+    $('logout').hidden=false;updateSelection();refreshHardware();
     startSessionHeartbeat();
     refreshTraffic();
   }catch(err){
@@ -417,35 +424,21 @@ $('logout').onclick=async()=>{if(!busy||confirm('退出将中断本页传输，�
 $('systemStatsReload').onclick=handle(refreshHardware);
 $('public').onclick=handle(()=>browse('/public'));$('private').onclick=handle(()=>browse('/private'));$('accounts').onclick=handle(accounts);
 $('changePassword').onclick=handle(async()=>{
- const current=await ask('当前密码',true);if(!current)return;
- const next=await ask('新密码（至少 6 个字符）',true);if(!next)return;
+ if(busy)throw Error('请先完成传输再修改密码');
+ const current=await ask('当前密码',true);if(current===null)return;
+ const next=await ask('新密码（至少 6 个字符）',true);if(next===null)return;
  if(next.length<6)throw Error('密码至少需要 6 个字符');
- const confirmPassword=await ask('再次输入新密码',true);if(!confirmPassword)return;
- if(next!==confirmPassword)throw Error('两次输入的新密码不一致');
-  const admin=username==='nas0';
-  if(admin){
-   // nas0 exists in both SFTPGo's admin and user stores in this deployment.
-   // The web page logs in through /user/token, so both records must change.
-   const user=await (await api('/users/'+enc(username),{admin:true})).json();
-   user.password=next;
-   await api('/users/'+enc(username),{method:'PUT',admin:true,body:user});
-   const profile=await (await api('/admins/'+enc(username),{admin:true})).json();
-   profile.password=next;
-   await api('/admins/'+enc(username),{method:'PUT',admin:true,body:profile});
-  }else{
-   await api('/user/changepwd',{method:'PUT',body:{current_password:current,new_password:next}});
-  }
-  credentials=basic(username,next);tokens.clear();
-  // Password changes invalidate the old bearer token. Re-authenticate both
-  // the file session and the admin API before continuing to use the page.
-  await auth(false,true);
-  if(admin)await auth(true);
-  await heartbeatSession();
-  msg('密码已修改');
+ const again=await ask('再次输入新密码',true);if(again===null)return;
+ if(next!==again)throw Error('两次输入的新密码不一致');
+ const response=await fetch('/nas-space?password=1',{method:'POST',headers:{Authorization:await auth(),'Content-Type':'application/json'},body:JSON.stringify({current_password:current,new_password:next,admin:isAdmin})});
+ const result=await response.json();if(!response.ok)throw Error(result.error||'修改密码失败');
+ credentials=basic(username,next);tokens.clear();
+ await auth(false);if(isAdmin)await auth(true);
+ msg('密码已修改并通过重新认证，下次请使用新密码登录');
 });
 $('up').onclick=handle(()=>browse(path.slice(0,path.lastIndexOf('/'))));$('reload').onclick=handle(()=>browse());
  $('newDir').onclick=handle(async()=>{const name=await ask('文件夹名称');if(!name)return;await api(dirs(join(path,safeName(name))),{method:'POST'});folderSizeCache.clear();await browse()});
- $('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='nas0')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,max_sessions:1,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
+ $('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='admin')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,max_sessions:1,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
 function uploadFile(p,file,token,tick,signal){
  return new Promise((resolve,reject)=>{
   signal.throwIfAborted();
@@ -455,7 +448,7 @@ function uploadFile(p,file,token,tick,signal){
   // Send the file as an application/octet-stream body. SFTPGo streams this
   // endpoint directly to the requested path, while multipart/form-data first
   // stages the complete request in its temporary upload directory.
-  const route=apiRoot+'/user/files/upload?path='+encodeURIComponent(p);
+  const route=apiRoot+'/user/files/upload?path='+encodeURIComponent(p)+'&nas_task='+enc(activeTask.id);
   req.open('POST',route);req.setRequestHeader('Authorization',token);
   req.setRequestHeader('Content-Type',file.type||'application/octet-stream');
   req.upload.onprogress=e=>{
@@ -550,18 +543,17 @@ async function upload(source,target=path){await transfer('上传',Array.isArray(
   progress('准备上传',0,0,0,0);
   const entries=typeof source==='function'?await control.step(source):source;
   signal.throwIfAborted();
+  const names=entries.map(e=>e.name.split('/')[0]);
+  if(names.length&&names.every(n=>n===names[0]))activeTask.name=names[0];
   const sourceData=entries.filter(x=>x.file);
   let planned=entries;
-  if(sourceData.length>=200&&window.CompressionStream&&confirm('检测到大量文件，系统会按子文件夹分别判断，只压缩文件数达到 200 个且没有更深层压缩的子文件夹。是否继续？')){
-   $('task').textContent='正在分析子文件夹…';planned=planUploadPackages(entries);
-  }
   const prepared=[];
   for(const entry of planned){
    if(entry.packageEntries){$('task').textContent='正在压缩 '+entry.name+'…';prepared.push({name:entry.name,file:await createTarGz(entry.packageEntries,signal)})}
    else prepared.push(entry);
   }
   const folders2=prepared.filter(x=>!x.file),data2=prepared.filter(x=>x.file);
-  const checkExisting=retryingUpload||username!=='nas0'||folders2.length>0||data2.some(item=>item.name.includes('/'));
+  const checkExisting=true;
   const folders=folders2,data=data2;
   total=data.reduce((n,x)=>n+x.file.size,0);count=data.length;
   for(const e of folders){
@@ -599,8 +591,8 @@ async function upload(source,target=path){await transfer('上传',Array.isArray(
      signal.throwIfAborted();
      const existing=siblings?.get(filename);
      if(existing){
-      if(isDir(existing)||existing.size!==e.file.size){
-       activeTask.errors.push(e.name+'：已有同名项目，类型或大小不同。');
+      if(!retryingUpload||isDir(existing)||existing.size!==e.file.size){
+       activeTask.errors.push(e.name+'：已有同名项目；为避免覆盖已跳过，请先重命名。');
        return false;
       }
       activeTask.skipped=(activeTask.skipped||0)+1;
@@ -691,42 +683,59 @@ async function downloadMobileFile(source,item,control,popup){
    const link=document.createElement('a');link.href=url;link.target='_blank';link.rel='noopener';link.download=item.name;link.hidden=true;
    document.body.append(link);link.click();link.remove();
   }
- const total=item.size||0;activeTask.addBytes(total);progress('已交给浏览器下载',total,total,1,1);
+ msg('已交给浏览器下载，可在浏览器下载列表查看进度；操作记录由服务器在传输结束后更新');
 }
 
-async function downloadArchive(source,item){
- await transfer('下载',item.name+'.tar.gz',async control=>{
-  const jobs=[];let total=0;
-  async function scan(parent,relative){
-   const children=await control.step(async signal=>(await api(dirs(parent),{signal})).json());
-   for(const child of children){
-    const remote=join(parent,child.name),name=join(relative,child.name);
-    if(isDir(child))await scan(remote,name);else{jobs.push({remote,name,size:child.size||0});total+=child.size||0}
-   }
-  }
-  await scan(source,item.name);progress('准备压缩下载',0,total,0,jobs.length);
-  const stream=new CompressionStream('gzip'),writer=stream.writable.getWriter(),output=new Response(stream.readable).blob();let done=0;
-  for(const job of jobs){
-   const response=await control.step(async signal=>api(files(job.remote),{signal}));await writer.write(tarHeader(job.name,job.size,false));
-   const reader=response.body.getReader();for(;;){const part=await reader.read();if(part.done)break;await writer.write(part.value);done+=part.value.byteLength;activeTask.addBytes(part.value.byteLength);progress('压缩下载 · '+job.name,done,total,0,jobs.length)}
-   const padding=(512-job.size%512)%512;if(padding)await writer.write(new Uint8Array(padding));
-  }
-  await writer.write(new Uint8Array(1024));await writer.close();const blob=await output,url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=item.name+'.tar.gz';link.click();setTimeout(()=>URL.revokeObjectURL(url),60000);progress('下载完成',done,total,jobs.length,jobs.length);
- });
+async function downloadArchive(source,item){return serverArchive([source],item.name)}
+async function serverArchive(paths,name='选中文件'){
+ if(busy)throw Error('请等待当前传输完成');
+ const response=await fetch('/nas-download-ticket',{method:'POST',headers:{Authorization:await auth(),'Content-Type':'application/json'},body:JSON.stringify({paths,name})});
+ const result=await response.json();if(!response.ok)throw Error('创建压缩下载失败（'+response.status+'）');
+ const a=document.createElement('a');a.href=result.url;a.download=name+'.zip';document.body.append(a);a.click();a.remove();
+ msg('已交给浏览器下载；服务器直接打包为 ZIP，可在浏览器下载列表查看进度');
 }
-
-async function download(source,item){
+const selectedPaths=new Set();
+function updateSelection(){
+ const items=entries.filter(e=>selectedPaths.has(join(path,e.name)));
+ $('selectionCount').textContent=items.length?'已选 '+items.length+' 项':'未选择';
+ $('downloadSelected').disabled=$('zipSelected').disabled=!items.length;
+ $('moveSelected').disabled=!items.length||!isAdmin;
+ const checks=[...$('listing').querySelectorAll('input[type=checkbox]')];
+ $('selectAll').checked=checks.length>0&&checks.every(c=>c.checked);
+ $('selectAll').indeterminate=checks.some(c=>c.checked)&&!$('selectAll').checked;
+}
+$('selectAll').onchange=()=>{const checked=$('selectAll').checked;for(const c of $('listing').querySelectorAll('input[type=checkbox]')){c.checked=checked;c.onchange()}updateSelection()};
+$('downloadSelected').onclick=handle(async()=>{
+ const items=entries.filter(e=>selectedPaths.has(join(path,e.name)));
+ if(items.length===1&&!isDir(items[0]))return download(join(path,items[0].name),items[0]);
+ return download(path,{name:'选中的 '+items.length+' 项',mode:0x80000000},items);
+});
+$('zipSelected').onclick=handle(()=>serverArchive([...selectedPaths]));
+$('moveSelected').onclick=handle(async()=>{
+ if(busy)throw Error('请等待当前传输完成');
+ const parent=path,items=entries.filter(e=>selectedPaths.has(join(parent,e.name)));
+ const target=await ask('目标文件夹完整路径，例如 /public/资料（请先新建目标文件夹）');if(target===null)return;
+ if(!/^\/(public|private)(\/[^/]+)*$/.test(target)||target.split('/').some(p=>p==='.'||p==='..'))throw Error('目标路径无效');
+ if(target===parent)throw Error('目标就是当前文件夹');
+ for(const e of items)if(isDir(e)&&(target===join(parent,e.name)||target.startsWith(join(parent,e.name)+'/')))throw Error('不能移动到自身或子文件夹');
+ const existing=await list(target);
+ if(items.some(e=>existing.some(x=>x.name===e.name)))throw Error('目标中存在同名项目，请先重命名');
+ let moved=0;try{for(const e of items){await api('/user/file-actions/move?path='+enc(join(parent,e.name))+'&target='+enc(join(target,e.name)),{method:'POST'});moved++}}
+ finally{folderSizeCache.clear();selectedPaths.clear();await browse(parent);msg('已移动 '+moved+' / '+items.length+' 项')}
+});
+async function download(source,item,selection=null){
  const folder=isDir(item),mobileFile=!folder&&!window.showSaveFilePicker;
+ if(folder&&!window.showDirectoryPicker)return serverArchive(selection?selection.map(e=>join(source,e.name)):[source],item.name);
  const popup=mobileFile?window.open('about:blank','_blank'):null;
+ if(mobileFile)return downloadMobileFile(source,item,{signal:new AbortController().signal},popup);
  await transfer('下载',item.name,async control=>{
-  if(folder&&!window.showDirectoryPicker)throw Error('手机端暂不支持整文件夹下载，请打开文件夹后逐个下载文件。');
   if(mobileFile){await downloadMobileFile(source,item,control,popup);return}
   let container=null,single=null;
   if(folder){
    const parent=await showDirectoryPicker({mode:'readwrite'});
    // Reuse the selected folder so a retry can find files already written by
    // the previous attempt. A new "(1)" folder would defeat resume.
-   container=await parent.getDirectoryHandle(item.name,{create:true});
+   container=selection?parent:await parent.getDirectoryHandle(item.name,{create:true});
   }else single=await showSaveFilePicker({suggestedName:item.name});
   const first={p:source,e:item,parts:[]};
   async function batch(seeds,control){
@@ -764,10 +773,9 @@ async function download(source,item){
     const size=job.e.size||0;let wrote=0,writer,validator='',stage='打开本地文件';
     try{
      const out=single||await(await directory(job.parts)).getFileHandle(job.e.name,{create:true});
-     try{wrote=(await out.getFile()).size}catch(error){if(error.name!=='NotFoundError')throw error}
-     if(wrote>size){wrote=0;writer=await out.createWritable()}
-     else if(wrote===size){done+=size;completed++;progress('跳过已完成 · '+job.e.name,done,total,completed,jobs.length);continue}
-     else{writer=await out.createWritable({keepExistingData:true});await writer.seek(wrote)}
+     // Existing local files have no persisted server validator. Start clean;
+     // only resume partial bytes from this request after checking If-Range.
+     wrote=0;writer=await out.createWritable();
      for(let attempt=0;;attempt++){
       let network=false;
       try{
@@ -813,7 +821,13 @@ async function download(source,item){
     }));
    }
   }
-  await batch([first],control);
+  await batch(selection?selection.map(e=>({p:join(source,e.name),e,parts:isDir(e)?[e.name]:[]})):[first],control);
  });
 }
 
+
+// Keep the wallpaper's focal area below the actual, responsive header.
+const wallpaperHeader=document.querySelector('header');
+function updateWallpaperHeader(){document.documentElement.style.setProperty('--wallpaper-top',Math.ceil(wallpaperHeader.getBoundingClientRect().height)+'px')}
+new ResizeObserver(updateWallpaperHeader).observe(wallpaperHeader);updateWallpaperHeader();
+window.addEventListener('pageshow',event=>{if(event.persisted&&username){acquireSession().then(startSessionHeartbeat).catch(error=>msg(error.message))}});
