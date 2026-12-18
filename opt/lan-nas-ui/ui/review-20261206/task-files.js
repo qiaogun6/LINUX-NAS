@@ -45,7 +45,7 @@ async function heartbeatSession(){
   const task=typeof activeTask!=='undefined'?activeTask:null;
   const running=task&&task.state==='进行中';
   const operation=running?(task.kind==='上传'?'upload':task.kind==='下载'?'download':''):'';
-  await sessionCall('heartbeat',{
+  const pulse=await sessionCall('heartbeat',{
    activity:running?task.state:(document.hidden?'后台':'空闲'),
    operation,
    path:running?(task.currentPath||task.name):'',
@@ -53,6 +53,7 @@ async function heartbeatSession(){
    total:running?task.total:0,
    speed:running?task.speed||0:0,
   });
+  if(pulse.rate>0)downloadBudget=pulse.rate;
  }catch(error){
   if(error.status===409){sessionId='';clearInterval(sessionTimer);sessionTimer=null;msg(error.message)}
  }finally{sessionRequestBusy=false}
@@ -83,13 +84,26 @@ async function api(endpoint,{method='GET',body,admin=false,signal,extraHeaders={
     const conflict=endpoint.includes('changepwd')?'当前密码不正确，或新密码不符合要求':'名称已存在';
     throw Object.assign(Error(({403:'权限不足，或目标已存在',404:'找不到目标',409:conflict,413:'空间配额不足或文件过大'}[r.status]||'请求失败')+'（'+r.status+'）'+(reason?' · '+reason:'')),{status:r.status});
   }
+  if(!admin&&method!=='GET'&&endpoint.startsWith('/user/')){
+   const route=new URL(endpoint,location.href),p=route.searchParams.get('path');
+   const kind=method==='DELETE'?'delete':route.pathname.endsWith('/move')?'move':route.pathname==='/user/dirs'?'mkdir':'';
+   if(kind&&p){
+    const name=(p+(kind==='move'?' → '+route.searchParams.get('target'):'')).slice(0,512);
+    const event={action:'finish',task_id:crypto.randomUUID(),kind,name,state:'已完成',bytes:0,seconds:0,items:1};
+    try{
+     const audit=await fetch('/nas-space?transfer=1',{method:'POST',body:JSON.stringify(event),
+       headers:{Authorization:await auth(),'Content-Type':'application/json'}});
+     if(!audit.ok)throw Error();
+    }catch{msg('文件操作成功，但操作记录暂未保存')}
+   }
+  }
   return r;
 }
 const enc=encodeURIComponent;
 const join=(a,b)=>a.replace(/\/$/,'')+'/'+b;
 const dirs=p=>'/user/dirs?path='+enc(p);
 const files=p=>'/user/files?path='+enc(p);
-const list=async p=>(await api(dirs(p))).json();
+const list=async p=>(await (await api(dirs(p))).json()).filter(e=>!/^\.nas-incoming-[a-f0-9]{32}\.part$/.test(e.name));
 const handle=fn=>async e=>{try{msg('');await fn(e)}catch(err){if(err.name!=='AbortError')msg(err.message)}};
 function button(text,fn,cls){const b=document.createElement('button');b.textContent=text;b.onclick=handle(fn);if(cls)b.className=cls;return b}
 function row(parent,title,size,actions){
@@ -131,7 +145,13 @@ function displayCapacity(){
  $('usedSpace').textContent=info?'已用 '+pretty(info.used)+(info.limited===false?' · 容量 ':' · 配额 ')+formatFree(info.total):'';
  $('spaceMeter').hidden=!info;
  if(info){
-  $('spaceMeter').value=Math.min(100,100*info.used/info.total);
+  $('spaceMeter').value=Math.min(100,100*info.used/Math.max(1,info.total));
+  const pc=$('spaceMeter').value;
+  const color=pc>=95?'#c43737':pc>=90?'#c25815':pc>=80?'#997000':'#147454';
+  $('spaceMeter').style.setProperty('--meter',color);
+  $('freeSpace').style.color=color;
+  $('usedSpace').textContent+=pc>=90?' · 请及时清理':pc>=80?' · 空间偏紧':'';
+  if(info.reserved)$('usedSpace').textContent+=' · 另有预留 '+pretty(info.reserved);
   $('freeSpace').title=info.free.toLocaleString('zh-CN')+' 字节可用';
  }else $('freeSpace').removeAttribute('title');
 }
@@ -171,7 +191,7 @@ async function refreshTraffic(){
  $('overallUpload').textContent=rateText(data?.upload);
  $('overallDownload').textContent=rateText(data?.download);
 }
-setInterval(refreshTraffic,2000);
+setInterval(refreshTraffic,1000);
 document.addEventListener('visibilitychange',refreshTraffic);
 let hardwarePending=false;
 function hardwareTemp(chip,contains){
@@ -265,6 +285,7 @@ async function updateFolderSizes(target,items,render){
  }catch{}
  finally{if(sizeLookup===controller)sizeLookup=null}
  if(signal.aborted)return;
+ if(folderSizeCache.size>=100)folderSizeCache.delete(folderSizeCache.keys().next().value);
  if(sizes)folderSizeCache.set(target,{at:Date.now(),sizes});
  for(const item of items)if(isDir(item)){
   const bytes=sizes&&Object.hasOwn(sizes,item.name)?sizes[item.name]:null;
@@ -273,6 +294,7 @@ async function updateFolderSizes(target,items,render){
  render();
 }
 
+let visibleItems=[],displayLimit=250,searchTimer;
 function renderList(){
  const needle=$('search').value.trim().toLocaleLowerCase();
  const filtered=entries.filter(item=>item.name.toLocaleLowerCase().includes(needle)).sort((a,b)=>{
@@ -290,8 +312,12 @@ function renderList(){
  for(const b of document.querySelectorAll('[data-sort]')){
   b.parentElement.setAttribute('aria-sort',b.dataset.sort===sortKey?(ascending?'ascending':'descending'):'none');
  }
+ visibleItems=filtered;
+ const visible=new Set(filtered.map(e=>join(path,e.name)));
+ for(const p of selectedPaths)if(!visible.has(p))selectedPaths.delete(p);
  const el=$('listing');el.replaceChildren();
- for(const item of filtered){
+ $('moreRows').hidden=filtered.length<=displayLimit;
+ for(const item of filtered.slice(0,displayLimit)){
   const row=document.createElement('tr'),folder=isDir(item),parent=path,p=join(parent,item.name);
   row.className='row'+(folder?' directory':'')+(selectedPaths.has(p)?' selected':'');
   const viewable=!folder&&previewKind(item);
@@ -307,7 +333,7 @@ function renderList(){
    else if(viewable)await openPreview(p,item);
    else await download(p,item);
   });
-  const check=document.createElement('input');check.type='checkbox';check.checked=selectedPaths.has(p);check.setAttribute('aria-label','选择 '+item.name);check.onchange=()=>{if(check.checked)selectedPaths.add(p);else selectedPaths.delete(p);row.classList.toggle('selected',check.checked);updateSelection()};cell(row,'select-col',check);
+  const check=document.createElement('input');check.type='checkbox';check.checked=selectedPaths.has(p);check.dataset.file=p;check.setAttribute('aria-label','选择 '+item.name);check.onchange=()=>{if(check.checked)selectedPaths.add(p);else selectedPaths.delete(p);row.classList.toggle('selected',check.checked);updateSelection()};cell(row,'select-col',check);
   cell(row,'name',folder?button(item.name,()=>browse(p),'folder'):item.name);
   const when=Date.parse(item.last_modified);
   cell(row,'modified',Number.isNaN(when)?'—':dates.format(when));
@@ -317,6 +343,7 @@ function renderList(){
   if(viewable)actions.append(button('预览',()=>openPreview(p,item)));
   if(isAdmin)actions.append(button('重命名',async()=>{const name=await ask('新名称');if(name===null||name===item.name)return;await api('/user/file-actions/move?path='+enc(p)+'&target='+enc(join(parent,safeName(name))),{method:'POST'});folderSizeCache.clear();await browse(parent)}));
   if(isAdmin)actions.append(button('删除',async()=>{
+   if(busy)throw Error('请先完成传输');
    if(confirm('删除“'+item.name+'”？')){if(folder){msg('正在逐层删除 '+item.name+'…');await deleteDirectoryTree(p)}else await api(files(p),{method:'DELETE'});folderSizeCache.clear();await browse(parent)}
   }));
   cell(row,'',actions);el.append(row);
@@ -330,20 +357,18 @@ async function deleteDirectoryTree(target){
   let children;
   try{children=await list(target)}catch(error){if(error.status===404)return;throw error}
   if(!children.length)break;
-  for(let offset=0;offset<children.length;offset+=6){
-   const batch=children.slice(offset,offset+6);
-   await Promise.all(batch.map(async child=>{
-    const childPath=join(target,child.name);
-    if(isDir(child))await deleteDirectoryTree(childPath);else await api(files(childPath),{method:'DELETE'});
-   }));
+  for(const child of children){
+   const childPath=join(target,child.name);
+   if(isDir(child))await deleteDirectoryTree(childPath);
+   else await api(files(childPath),{method:'DELETE'});
   }
  }
  try{await api(dirs(target),{method:'DELETE'})}catch(error){if(error.status!==404)throw error}
 }
 function showWorkspace(panel,selected){
  sizeLookup?.abort();
- for(const id of ['files','users','backups','taskCenter','audit'])$(id).hidden=id!==panel;
- for(const id of ['public','private','accounts','backupNav','taskNav','auditNav'])$(id).setAttribute('aria-current',String(id===selected));
+ for(const id of ['files','users','backups','taskCenter','audit','health','passwordPage'])$(id).hidden=id!==panel;
+ for(const id of ['public','private','accounts','backupNav','taskNav','auditNav','healthNav','changePassword'])$(id).setAttribute('aria-current',String(id===selected));
 }
 
 async function browse(target=path,at=null){
@@ -353,9 +378,9 @@ async function browse(target=path,at=null){
  else if(locations[historyIndex]!==target){
   locations.splice(historyIndex+1);locations.push(target);historyIndex=locations.length-1;
  }
- if(target!==path)selectedPaths.clear();
+ if(target!==path){selectedPaths.clear();displayLimit=250}
  path=target;entries=data;
- for(const p of selectedPaths)if(!entries.some(e=>join(path,e.name)===p))selectedPaths.delete(p);
+ 
  const key=path.split('/')[1];$('volume').textContent=spaces[key];$('capacityLabel').textContent=spaces[key];
  showWorkspace('files',key);
  $('overallTraffic').hidden=key!=='public';
@@ -366,7 +391,12 @@ async function browse(target=path,at=null){
 }
 $('back').onclick=handle(()=>browse(locations[historyIndex-1],historyIndex-1));
 $('forward').onclick=handle(()=>browse(locations[historyIndex+1],historyIndex+1));
-$('search').oninput=renderList;
+$('moreRows').onclick=()=>{displayLimit+=250;renderList()};
+$('search').oninput=()=>{
+ clearTimeout(searchTimer);displayLimit=250;selectedPaths.clear();
+ $('listing').replaceChildren();visibleItems=[];updateSelection();
+ searchTimer=setTimeout(renderList,130);
+};
 for(const b of document.querySelectorAll('[data-sort]'))b.onclick=()=>{
  ascending=sortKey===b.dataset.sort?!ascending:true;sortKey=b.dataset.sort;renderList();
 };
@@ -377,7 +407,7 @@ async function accounts(){
  const members=[];for(let offset=0;;offset+=100){const group=await(await api('/users?limit=100&offset='+offset,{admin:true})).json();members.push(...group);if(group.length<100)break}
  if(ticket!==page)return;showWorkspace('users','accounts');
  const el=$('members');el.replaceChildren();
- for(const m of members.filter(m=>m.username!=='admin').sort((a,b)=>a.username.localeCompare(b.username,undefined,{numeric:true}))){
+ for(const m of members.filter(m=>m.username!=='nas0').sort((a,b)=>a.username.localeCompare(b.username,undefined,{numeric:true}))){
   const url='/users/'+enc(m.username);
   const passwordState=m.has_password===false?'未设置':'已设置';
   const changed=m.last_password_change?dates.format(new Date(m.last_password_change)):'修改时间不可用';
@@ -408,7 +438,8 @@ $('loginForm').onsubmit=async event=>{
     const roots=await list('/');$('private').hidden=!roots.some(e=>e.name==='private');
     const canView=adminPermissions.has('*')||adminPermissions.has('view_users');
     $('accounts').hidden=$('auditNav').hidden=!canView;
-    $('backupNav').hidden=!(adminPermissions.has('*')||(username==='admin'&&canView));
+    $('healthNav').hidden=!canView;
+    $('backupNav').hidden=!(adminPermissions.has('*')||(username==='nas0'&&canView));
     // 普通账号修改网页用户密码；兼具管理身份的账号还需同步自己的管理密码。
     $('changePassword').hidden=false;
     $('systemStats').hidden=false;
@@ -430,166 +461,34 @@ $('loginForm').onsubmit=async event=>{
     submit.textContent='登录';
   }
 };
-$('logout').onclick=async()=>{if(!busy||confirm('退出将中断本页传输，继续？')){await releaseSession();try{sessionStorage.removeItem(historyKey())}catch{}location.reload()}};
+$('logout').onclick=async()=>{if((!busy&&!pendingTransfers.length)||confirm('退出将中断本页传输，继续？')){await releaseSession();try{sessionStorage.removeItem(historyKey())}catch{}location.reload()}};
 $('systemStatsReload').onclick=handle(refreshHardware);
 $('public').onclick=handle(()=>browse('/public'));$('private').onclick=handle(()=>browse('/private'));$('accounts').onclick=handle(accounts);
-$('changePassword').onclick=handle(async()=>{
+$('changePassword').onclick=handle(()=>{
+ $('passwordForm').reset();
+ const state=$('passwordState');state.textContent='';state.className='';
+ showWorkspace('passwordPage','changePassword');
+ $('pwCurrent').focus();
+});
+$('passwordClose').onclick=handle(()=>browse());
+$('passwordForm').onsubmit=handle(async event=>{
+ event.preventDefault();
  if(busy)throw Error('请先完成传输再修改密码');
- const current=await ask('当前密码',true);if(current===null)return;
- const next=await ask('新密码（至少 6 个字符）',true);if(next===null)return;
- if(next.length<6)throw Error('密码至少需要 6 个字符');
- const again=await ask('再次输入新密码',true);if(again===null)return;
- if(next!==again)throw Error('两次输入的新密码不一致');
+ const state=$('passwordState'),current=$('pwCurrent').value,next=$('pwNext').value,again=$('pwAgain').value;
+ if(next.length<6){state.textContent='密码至少需要 6 个字符';state.className='err';return;}
+ if(next!==again){state.textContent='两次输入的新密码不一致';state.className='err';return;}
+ state.textContent='正在修改…';state.className='';
  const response=await fetch('/nas-space?password=1',{method:'POST',headers:{Authorization:await auth(),'Content-Type':'application/json'},body:JSON.stringify({current_password:current,new_password:next,admin:isAdmin})});
  const result=await response.json();if(!response.ok)throw Error(result.error||'修改密码失败');
  credentials=basic(username,next);tokens.clear();
  await auth(false);if(isAdmin)await auth(true);
+ $('passwordForm').reset();
+ state.textContent='密码已修改并通过重新认证，下次请使用新密码登录';state.className='ok';
  msg('密码已修改并通过重新认证，下次请使用新密码登录');
 });
 $('up').onclick=handle(()=>browse(path.slice(0,path.lastIndexOf('/'))));$('reload').onclick=handle(()=>browse());
  $('newDir').onclick=handle(async()=>{const name=await ask('文件夹名称');if(!name)return;await api(dirs(join(path,safeName(name))),{method:'POST'});folderSizeCache.clear();await browse()});
- $('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='admin')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,max_sessions:8,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
-function uploadFile(p,file,token,tick,signal){
- return new Promise((resolve,reject)=>{
-  signal.throwIfAborted();
-  const req=new XMLHttpRequest();
-  let committing=false,saveTimer=null,saveStarted=0;
-  const abort=()=>{if(!committing)req.abort()};
-  // Send the file as an application/octet-stream body. SFTPGo streams this
-  // endpoint directly to the requested path, while multipart/form-data first
-  // stages the complete request in its temporary upload directory.
-  const route=apiRoot+'/user/files/upload?path='+encodeURIComponent(p)+'&nas_task='+enc(activeTask.id);
-  req.open('POST',route);req.setRequestHeader('Authorization',token);
-  req.setRequestHeader('Content-Type',file.type||'application/octet-stream');
-  req.upload.onprogress=e=>{
-   const loaded=e.lengthComputable&&e.total?Math.round(file.size*e.loaded/e.total):Math.min(file.size,e.loaded);
-   // Browser upload progress reaches 100% when the request body has left the
-   // browser. Keep one byte for the server-side save/close response so the
-   // bar does not claim completion while the HDD is still committing data.
-   tick(file.size>1?Math.min(file.size-1,loaded):loaded);
-  };
-  req.upload.onload=()=>{committing=true;saveStarted=performance.now();activeTask.speed=0;$('task').textContent='正在保存到硬盘 · '+file.name;$('rate').textContent='等待 NAS 完成保存';saveTimer=setInterval(()=>{$('task').textContent='正在保存到硬盘 · '+file.name+' · 已等待 '+((performance.now()-saveStarted)/1000).toFixed(1)+' 秒'},500)};
-  req.onload=()=>{
-   if(saveTimer){clearInterval(saveTimer);saveTimer=null}
-   if(req.status>=200&&req.status<300){tick(file.size);resolve();return}
-   const message={403:'服务器拒绝写入',409:'同名文件冲突',413:'配额不足或文件过大'}[req.status]||'上传失败';
-   reject(Object.assign(Error(message+'（'+req.status+'）'),{status:req.status}));
-  };
-  req.onerror=()=>reject(Error('网络中断：'+file.name));
-  req.onabort=()=>reject(new DOMException('已取消','AbortError'));
-  req.onloadend=()=>{if(saveTimer){clearInterval(saveTimer);saveTimer=null}signal.removeEventListener('abort',abort)};
-  signal.addEventListener('abort',abort,{once:true});req.send(file);
- });
-}
-async function resumeEntries(parent,cache,signal){
- if(cache.has(parent))return cache.get(parent);
- let items;
- try{items=await (await api(dirs(parent),{signal})).json()}
- catch(err){if(err.status!==404)throw err;items=[]}
- const entries=new Map(items.map(item=>[item.name,item]));
- cache.set(parent,entries);
- return entries;
-}
-
-const isUploadConflict=error=>error.status===403||error.status===409;
-
-async function upload(source,target=path){await transfer('上传',Array.isArray(source)&&source.length?source[0].name+(source.length>1?' 等 '+source.length+' 项':''):'拖入的文件',async control=>{
- activeTask.target=target;
- const {signal}=control;
- let bytes=0,sent=0,completed=0,total=0,count=0;
- const cachedDirs=new Map(),ensuredDirs=new Set();
- try{
-  progress('准备上传',0,0,0,0);
-  const entries=typeof source==='function'?await control.step(source):source;
-  signal.throwIfAborted();
-  activeTask.directoryUpload=entries.some(e=>e.name.includes('/'));
-  const names=entries.map(e=>e.name.split('/')[0]);
-  if(names.length&&names.every(n=>n===names[0]))activeTask.name=names[0];
-  // 文件夹上传保留原始目录；不自动改变为压缩包。
-  const folders=entries.filter(e=>!e.file),data=entries.filter(e=>e.file);
-  total=data.reduce((n,x)=>n+x.file.size,0);count=data.length;
-  for(const e of folders){
-   signal.throwIfAborted();const p=join(target,e.name);
-   try{
-    await control.step(async signal=>{
-     try{await api(dirs(p),{signal})}
-     catch(err){
-      signal.throwIfAborted();
-      if(err.status!==404)throw err;
-      await api(dirs(p)+'&mkdir_parents=true',{method:'POST',signal});
-     }
-    });
-   }catch(err){
-    if(!isUploadConflict(err))throw err;
-    activeTask.errors.push(e.name+'：无法创建或访问文件夹（'+err.status+'）。');
-   }
-  }
-  for(const e of data){
-   signal.throwIfAborted();progress('上传 · '+e.name,bytes,total,completed,count);
-   const destination=join(target,e.name), split=destination.lastIndexOf('/');
-   const parent=destination.slice(0,split), filename=destination.slice(split+1);
-   try{
-    const completedFile=await control.step(async signal=>{
-     if(!ensuredDirs.has(parent)){
-      try{await api(dirs(parent),{signal})}
-      catch(err){
-       signal.throwIfAborted();
-       if(err.status!==404)throw err;
-       await api(dirs(parent)+'&mkdir_parents=true',{method:'POST',signal});
-      }
-      ensuredDirs.add(parent);
-     }
-     const siblings=await resumeEntries(parent,cachedDirs,signal);
-     signal.throwIfAborted();
-     const existing=siblings?.get(filename);
-     if(existing){
-      if(!retryingUpload||isDir(existing)||existing.size!==e.file.size){
-       activeTask.errors.push(e.name+'：已有同名项目；为避免覆盖已跳过，请先重命名。');
-       return false;
-      }
-      activeTask.skipped=(activeTask.skipped||0)+1;
-      return true;
-     }
-     const tick=loaded=>{
-      const next=bytes+loaded;activeTask.addBytes(next-sent);sent=next;
-      progress('上传 · '+e.name,sent,total,completed,count);
-     };
-     try{await uploadFile(destination,e.file,await auth(),tick,signal)}
-     catch(err){
-      signal.throwIfAborted();
-      if(err.status!==401)throw err;
-      tokens.delete(false);
-      sent=bytes;
-      await uploadFile(destination,e.file,await auth(),tick,signal);
-     }
-     siblings?.set(filename,{size:e.file.size,mode:0});
-     return true;
-    },()=>{
-     cachedDirs.delete(parent);
-     sent=bytes;
-     progress('待继续 · '+e.name,bytes,total,completed,count);
-    });
-    if(!completedFile)continue;
-   }catch(err){
-    signal.throwIfAborted();
-    if(!isUploadConflict(err))throw Error(e.name+'：'+err.message);
-    activeTask.errors.push(e.name+'：'+err.message);
-    sent=bytes;
-    continue;
-   }
-   bytes+=e.file.size;sent=bytes;completed++;
-  }
-  progress('上传完成',bytes,total,completed,count);
-  if(activeTask.skipped)$('detail').textContent+=' · 已跳过 '+activeTask.skipped+' 个相同路径和大小的文件';
- }catch(err){
-  if(signal.aborted){progress('已取消',bytes,total,completed,count);throw new DOMException('已取消','AbortError')}
-  throw err;
- }finally{
- folderSizeCache.clear();
- if(!$('files').hidden)await browse(path).catch(()=>refreshCapacity());else await refreshCapacity();
- }
-})}
-
+ $('createForm').onsubmit=handle(async e=>{e.preventDefault();const name=$('newName').value.trim();if(!/^[a-zA-Z0-9._-]{1,64}$/.test(name)||name==='nas0')throw Error('请输入有效的普通账号名');await api('/users',{method:'POST',admin:true,body:{username:name,password:$('newPass').value,status:1,max_sessions:8,permissions:{'/':['list']},groups:[{name:'public-members',type:1}],home_dir:'/var/lib/lan-sftpgo/roots/common'}});$('createForm').reset();await accounts();msg('已创建 '+name)});
 for(const [buttonId,inputId] of [['pickFiles','fileInput'],['pickDir','dirInput']]){
  const input=$(inputId);
  $(buttonId).onclick=()=>input.click();
@@ -640,7 +539,6 @@ async function downloadMobileFile(source,item,control,popup){
 
 async function downloadArchive(source,item){return serverArchive([source],item.name)}
 async function serverArchive(paths,name='选中文件'){
- if(busy)throw Error('请等待当前传输完成');
  if(!paths.length)throw Error('请先选择文件或文件夹');
  if(paths.length>200)throw Error('一次最多打包 200 项，可选择其上级文件夹下载');
  const response=await fetch('/nas-download-ticket',{method:'POST',headers:{Authorization:await auth(),'Content-Type':'application/json'},body:JSON.stringify({paths,name})});
@@ -650,21 +548,30 @@ async function serverArchive(paths,name='选中文件'){
 }
 const selectedPaths=new Set();
 function updateSelection(){
- const items=entries.filter(e=>selectedPaths.has(join(path,e.name)));
- $('selectionCount').textContent=items.length?'已选 '+items.length+' 项':'勾选或点击文件行以选择';
- $('downloadSelected').disabled=$('zipSelected').disabled=$('browserDownload').disabled=!items.length;
- $('moveSelected').disabled=!items.length;
- const checks=[...$('listing').querySelectorAll('input[type=checkbox]')];
- $('selectAll').checked=checks.length>0&&checks.every(c=>c.checked);
- $('selectAll').indeterminate=checks.some(c=>c.checked)&&!$('selectAll').checked;
+ const items=visibleItems.filter(e=>selectedPaths.has(join(path,e.name)));
+ const sum=items.reduce((n,i)=>n+(itemBytes(i)||0),0);
+ const incomplete=items.some(i=>!Number.isFinite(itemBytes(i)));
+ $('selectionCount').textContent=items.length?'已选 '+items.length+' 项 · '+(incomplete?'至少 ':'')+pretty(sum):'勾选或点击文件行以选择';
+ for(const id of ['downloadSelected','zipSelected','browserDownload','moveSelected'])$(id).disabled=!items.length;
+ $('selectAll').checked=items.length>0&&items.length===visibleItems.length;
+ $('selectAll').indeterminate=items.length>0&&items.length<visibleItems.length;
+ $('selectAll').title='全选全部筛选结果（含未展开项） '+visibleItems.length+' 项';
 }
-$('selectAll').onchange=()=>{const checked=$('selectAll').checked;for(const c of $('listing').querySelectorAll('input[type=checkbox]')){c.checked=checked;c.onchange()}updateSelection()};
+$('selectAll').onchange=()=>{
+ const on=$('selectAll').checked;
+ selectedPaths.clear();
+ if(on)for(const e of visibleItems)selectedPaths.add(join(path,e.name));
+ for(const c of $('listing').querySelectorAll('input[type=checkbox]')){
+  c.checked=on;c.closest('tr').classList.toggle('selected',on);
+ }
+ updateSelection();
+};
 $('downloadSelected').onclick=handle(async()=>{
- const items=entries.filter(e=>selectedPaths.has(join(path,e.name)));
+ const items=visibleItems.filter(e=>selectedPaths.has(join(path,e.name)));
  if(items.length===1&&!isDir(items[0]))return download(join(path,items[0].name),items[0]);
  return download(path,{name:'选中的 '+items.length+' 项',mode:0x80000000},items);
 });
-$('browserDownload').onclick=handle(()=>downloadByBrowser(path,entries.filter(e=>selectedPaths.has(join(path,e.name)))));
+$('browserDownload').onclick=handle(()=>downloadByBrowser(path,visibleItems.filter(e=>selectedPaths.has(join(path,e.name)))));
 $('zipSelected').onclick=handle(()=>serverArchive([...selectedPaths]));
 // 普通浏览器下载不要求网站写入本地目录；文件夹与多项统一用 ZIP。
 async function downloadByBrowser(parent,items){
@@ -712,6 +619,7 @@ async function download(source,item,selection=null){
     let children;
     try{children=await control.step(async signal=>(await api(dirs(job.p),{signal})).json())}
     catch(err){signal.throwIfAborted();failure(job,'读取 NAS 目录',err);return}
+    children=children.filter(e=>!/^\.nas-incoming-[a-f0-9]{32}\.part$/.test(e.name));
     if(!children.length){try{await directory(job.parts)}catch(err){failure(job,'创建本地目录',err)}}
     for(const child of children){
      const childJob={p:join(job.p,child.name),e:child,parts:isDir(child)?[...job.parts,child.name]:job.parts};
@@ -743,9 +651,16 @@ async function download(source,item,selection=null){
          else if(wrote && !(response.headers.get('Content-Range')||'').startsWith('bytes '+wrote+'-'))throw Error('服务器返回的续传位置不一致');
          validator=response.headers.get('ETag')||response.headers.get('Last-Modified')||'';
          reader=response.body.getReader();
+         let periodStart=performance.now(),periodBytes=0;
          for(;;){
           signal.throwIfAborted();
           network=true;stage='从 NAS 下载';const chunk=await reader.read();if(chunk.done)break;
+          periodBytes+=chunk.value.length;
+          const elapsed=performance.now()-periodStart;
+          const delay=periodBytes*1000/downloadBudget-elapsed;
+          if(delay>12)await new Promise(ok=>setTimeout(ok,delay));
+          if(elapsed>750){periodBytes=0;periodStart=performance.now()}
+          signal.throwIfAborted();
           activeTask.addBytes(chunk.value.length);network=false;stage='写入本地文件';await writer.write(chunk.value);wrote+=chunk.value.length;
           progress('下载 · '+job.e.name,done+wrote,total,completed,jobs.length);
          }
